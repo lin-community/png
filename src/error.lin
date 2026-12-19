@@ -1,0 +1,34 @@
+//! Error types for PNG encoding and decoding.
+
+/// Categories of errors returned by PNG operations.
+pub enum PngErrorKind {
+	InvalidSignature
+	InvalidFormat
+	InvalidChunk
+	CrcMismatch
+	UnsupportedFeature
+	CorruptZlib
+	CorruptDeflate
+	InvalidFilter
+	OutOfBounds
+	IoError
+}
+
+/// Structured error returned by PNG decoding, encoding, and pixel buffer operations.
+pub struct PngError {
+	pub kind: PngErrorKind
+	pub message: String
+}
+
+def PngError {
+	/// Constructs a new `PngError` with `kind` and human-readable `message`.
+	pub fun New(kind: PngErrorKind, message: String) -> PngError {
+		PngError{ kind: kind; message: message }
+	}
+}
+
+def PngError: ToString {
+	pub fun ToString(self) -> String {
+		self.message
+	}
+}

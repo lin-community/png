@@ -1,0 +1,733 @@
+//! Pure-Lin PNG image encoder and decoder.
+//!
+//! Supports 8-bit PNG color types: Grayscale (0), RGB (2), Palette/Indexed with
+//! PLTE and optional tRNS (3), Grayscale+Alpha (4), and RGBA (6), along with all
+//! 5 PNG scanline filters (None, Sub, Up, Average, Paeth).
+
+import std.fs
+
+/// PNG color type 0: 8-bit Grayscale.
+pub const COLOR_GRAY: U8 = 0 as U8
+
+/// PNG color type 2: 8-bit RGB (Truecolor).
+pub const COLOR_RGB: U8 = 2 as U8
+
+/// PNG color type 3: 8-bit Indexed-color (Palette).
+pub const COLOR_PALETTE: U8 = 3 as U8
+
+/// PNG color type 4: 8-bit Grayscale with Alpha.
+pub const COLOR_GRAY_ALPHA: U8 = 4 as U8
+
+/// PNG color type 6: 8-bit RGBA (Truecolor with Alpha).
+pub const COLOR_RGBA: U8 = 6 as U8
+
+const CHUNK_IHDR: U32 = 0x49484452 as U32
+const CHUNK_PLTE: U32 = 0x504C5445 as U32
+const CHUNK_TRNS: U32 = 0x74524E53 as U32
+const CHUNK_IDAT: U32 = 0x49444154 as U32
+const CHUNK_IEND: U32 = 0x49454E44 as U32
+
+/// An 8-bit RGBA color value.
+pub struct Color {
+	pub r: U8
+	pub g: U8
+	pub b: U8
+	pub a: U8
+}
+
+def Color {
+	/// Creates an RGBA color.
+	pub fun Rgba(r: U8, g: U8, b: U8, a: U8) -> Color {
+		Color{
+			r: r
+			g: g
+			b: b
+			a: a
+		}
+	}
+
+	/// Creates an opaque RGB color (`a = 255`).
+
+	pub fun Rgb(r: U8, g: U8, b: U8) -> Color {
+		Color{
+			r: r
+			g: g
+			b: b
+			a: 255 as U8
+		}
+	}
+
+	/// Creates an opaque grayscale color (`r = g = b = v, a = 255`).
+
+	pub fun Gray(v: U8) -> Color {
+		Color{
+			r: v
+			g: v
+			b: v
+			a: 255 as U8
+		}
+	}
+
+	/// Creates a grayscale color with alpha (`r = g = b = v`).
+
+	pub fun GrayAlpha(v: U8, a: U8) -> Color {
+		Color{
+			r: v
+			g: v
+			b: v
+			a: a
+		}
+	}
+}
+
+/// Decoded or constructed 8-bit PNG image buffer.
+pub struct Image {
+	pub width: I64
+	pub height: I64
+	pub colorType: U8
+	pub bitDepth: U8
+	pub pixels: List[U8]
+	pub palette: List[U8]
+	pub trns: List[U8]
+}
+
+fun MakeZeroBytes(n: I64) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < n {
+		out.Push(0 as U8)
+		i += 1
+	}
+	out
+}
+
+fun BytesPerPixelForColorType(colorType: U8) -> I64 ! PngError {
+	if colorType == COLOR_GRAY { return .Ok(1) }
+	if colorType == COLOR_RGB { return .Ok(3) }
+	if colorType == COLOR_PALETTE { return .Ok(1) }
+	if colorType == COLOR_GRAY_ALPHA { return .Ok(2) }
+	if colorType == COLOR_RGBA { return .Ok(4) }
+	.Err(PngError.New(.InvalidFormat, "png: unsupported or invalid color type"))
+}
+
+def Image {
+	/// Creates a zero-initialized 8-bit RGBA image.
+	pub fun NewRGBA(width: I64, height: I64) -> Image {
+		let w = if width > 0 { width } else { 0 }
+		let h = if height > 0 { height } else { 0 }
+		Image{
+			width: w
+			height: h
+			colorType: COLOR_RGBA
+			bitDepth: 8 as U8
+			pixels: MakeZeroBytes(w * h * 4)
+			palette: []
+			trns: []
+		}
+	}
+
+	/// Creates a zero-initialized 8-bit RGB image.
+
+	pub fun NewRGB(width: I64, height: I64) -> Image {
+		let w = if width > 0 { width } else { 0 }
+		let h = if height > 0 { height } else { 0 }
+		Image{
+			width: w
+			height: h
+			colorType: COLOR_RGB
+			bitDepth: 8 as U8
+			pixels: MakeZeroBytes(w * h * 3)
+			palette: []
+			trns: []
+		}
+	}
+
+	/// Creates a zero-initialized 8-bit Grayscale image.
+
+	pub fun NewGray(width: I64, height: I64) -> Image {
+		let w = if width > 0 { width } else { 0 }
+		let h = if height > 0 { height } else { 0 }
+		Image{
+			width: w
+			height: h
+			colorType: COLOR_GRAY
+			bitDepth: 8 as U8
+			pixels: MakeZeroBytes(w * h)
+			palette: []
+			trns: []
+		}
+	}
+
+	/// Creates a zero-initialized 8-bit Grayscale+Alpha image.
+
+	pub fun NewGrayAlpha(width: I64, height: I64) -> Image {
+		let w = if width > 0 { width } else { 0 }
+		let h = if height > 0 { height } else { 0 }
+		Image{
+			width: w
+			height: h
+			colorType: COLOR_GRAY_ALPHA
+			bitDepth: 8 as U8
+			pixels: MakeZeroBytes(w * h * 2)
+			palette: []
+			trns: []
+		}
+	}
+
+	/// Creates a zero-initialized 8-bit Palette (Indexed) image with RGB `palette` bytes.
+
+	pub fun NewPalette(width: I64, height: I64, palette: List[U8]) -> Image {
+		let w = if width > 0 { width } else { 0 }
+		let h = if height > 0 { height } else { 0 }
+		Image{
+			width: w
+			height: h
+			colorType: COLOR_PALETTE
+			bitDepth: 8 as U8
+			pixels: MakeZeroBytes(w * h)
+			palette: palette
+			trns: []
+		}
+	}
+
+	/// Creates a zero-initialized 8-bit Palette (Indexed) image with RGB `palette` and `trns` alpha entries.
+
+	pub fun NewPaletteWithAlpha(width: I64, height: I64, palette: List[U8], trns: List[U8]) -> Image {
+		let w = if width > 0 { width } else { 0 }
+		let h = if height > 0 { height } else { 0 }
+		Image{
+			width: w
+			height: h
+			colorType: COLOR_PALETTE
+			bitDepth: 8 as U8
+			pixels: MakeZeroBytes(w * h)
+			palette: palette
+			trns: trns
+		}
+	}
+
+	/// Returns the number of bytes per pixel in `self.pixels` for this image's color type.
+
+	pub fun BytesPerPixel(self) -> I64 {
+		match BytesPerPixelForColorType(self.colorType) {
+			.Ok(bpp) => bpp
+			.Err(_) => 0
+		}
+	}
+
+	/// Reads the pixel at `(x, y)` as an RGBA `Color`.
+
+	pub fun GetPixel(self, x: I64, y: I64) -> Color ! PngError {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return .Err(PngError.New(.OutOfBounds, "png: pixel coordinates out of bounds"))
+		}
+		let bpp = try BytesPerPixelForColorType(self.colorType)
+		let off = (y * self.width + x) * bpp
+		if off + bpp > self.pixels.Len() {
+			return .Err(PngError.New(.OutOfBounds, "png: pixel buffer truncated"))
+		}
+
+		if self.colorType == COLOR_GRAY {
+			let v = self.pixels[off]
+			var a: U8 = 255 as U8
+			if self.trns.Len() == 2 && self.trns[1] == v {
+				a = 0 as U8
+			}
+			return .Ok(Color.Rgba(v, v, v, a))
+		}
+		if self.colorType == COLOR_GRAY_ALPHA {
+			let v = self.pixels[off]
+			let a = self.pixels[off + 1]
+			return .Ok(Color.Rgba(v, v, v, a))
+		}
+		if self.colorType == COLOR_RGB {
+			let r = self.pixels[off]
+			let g = self.pixels[off + 1]
+			let b = self.pixels[off + 2]
+			var a: U8 = 255 as U8
+			if self.trns.Len() == 6 && self.trns[1] == r && self.trns[3] == g && self.trns[5] == b {
+				a = 0 as U8
+			}
+			return .Ok(Color.Rgba(r, g, b, a))
+		}
+		if self.colorType == COLOR_RGBA {
+			return .Ok(Color.Rgba(self.pixels[off], self.pixels[off + 1], self.pixels[off + 2], self.pixels[off + 3]))
+		}
+		if self.colorType == COLOR_PALETTE {
+			let idx = self.pixels[off] as I64
+			let pOff = idx * 3
+			if pOff + 2 >= self.palette.Len() {
+				return .Err(PngError.New(.InvalidFormat, "png: palette index out of range"))
+			}
+			let a = if idx < self.trns.Len() { self.trns[idx] } else { 255 as U8 }
+			return .Ok(Color.Rgba(self.palette[pOff], self.palette[pOff + 1], self.palette[pOff + 2], a))
+		}
+		.Err(PngError.New(.InvalidFormat, "png: unsupported color type"))
+	}
+
+	/// Sets the pixel at `(x, y)` from `c` for Gray, GrayAlpha, RGB, and RGBA images.
+
+	pub fun SetPixel(self, x: I64, y: I64, c: Color) -> Unit ! PngError {
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return .Err(PngError.New(.OutOfBounds, "png: pixel coordinates out of bounds"))
+		}
+		if self.colorType == COLOR_PALETTE {
+			return .Err(PngError.New(.InvalidFormat, "png: use SetIndex for palette images"))
+		}
+		let bpp = try BytesPerPixelForColorType(self.colorType)
+		let off = (y * self.width + x) * bpp
+		if off + bpp > self.pixels.Len() {
+			return .Err(PngError.New(.OutOfBounds, "png: pixel buffer truncated"))
+		}
+
+		if self.colorType == COLOR_GRAY {
+			self.pixels.Set(off, c.r)
+		} else if self.colorType == COLOR_GRAY_ALPHA {
+			self.pixels.Set(off, c.r)
+			self.pixels.Set(off + 1, c.a)
+		} else if self.colorType == COLOR_RGB {
+			self.pixels.Set(off, c.r)
+			self.pixels.Set(off + 1, c.g)
+			self.pixels.Set(off + 2, c.b)
+		} else if self.colorType == COLOR_RGBA {
+			self.pixels.Set(off, c.r)
+			self.pixels.Set(off + 1, c.g)
+			self.pixels.Set(off + 2, c.b)
+			self.pixels.Set(off + 3, c.a)
+		}
+		.Ok(.())
+	}
+
+	/// Gets the palette index at `(x, y)` for a `COLOR_PALETTE` image.
+
+	pub fun GetIndex(self, x: I64, y: I64) -> U8 ! PngError {
+		if self.colorType != COLOR_PALETTE {
+			return .Err(PngError.New(.InvalidFormat, "png: GetIndex requires a palette image"))
+		}
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return .Err(PngError.New(.OutOfBounds, "png: pixel coordinates out of bounds"))
+		}
+		let off = y * self.width + x
+		if off >= self.pixels.Len() {
+			return .Err(PngError.New(.OutOfBounds, "png: pixel buffer truncated"))
+		}
+		.Ok(self.pixels[off])
+	}
+
+	/// Sets the palette index at `(x, y)` for a `COLOR_PALETTE` image.
+
+	pub fun SetIndex(self, x: I64, y: I64, idx: U8) -> Unit ! PngError {
+		if self.colorType != COLOR_PALETTE {
+			return .Err(PngError.New(.InvalidFormat, "png: SetIndex requires a palette image"))
+		}
+		if x < 0 || x >= self.width || y < 0 || y >= self.height {
+			return .Err(PngError.New(.OutOfBounds, "png: pixel coordinates out of bounds"))
+		}
+		let off = y * self.width + x
+		if off >= self.pixels.Len() {
+			return .Err(PngError.New(.OutOfBounds, "png: pixel buffer truncated"))
+		}
+		if idx as I64 * 3 + 2 >= self.palette.Len() {
+			return .Err(PngError.New(.OutOfBounds, "png: palette index exceeds palette size"))
+		}
+		self.pixels.Set(off, idx)
+		.Ok(.())
+	}
+
+	/// Converts any supported 8-bit PNG image into a new `COLOR_RGBA` image.
+
+	pub fun ToRGBA(self) -> Image ! PngError {
+		let dst = Image.NewRGBA(self.width, self.height)
+		var y: I64 = 0
+		for y < self.height {
+			var x: I64 = 0
+			for x < self.width {
+				let c = try self.GetPixel(x, y)
+				let off = (y * self.width + x) * 4
+				dst.pixels.Set(off, c.r)
+				dst.pixels.Set(off + 1, c.g)
+				dst.pixels.Set(off + 2, c.b)
+				dst.pixels.Set(off + 3, c.a)
+				x += 1
+			}
+			y += 1
+		}
+		.Ok(dst)
+	}
+}
+
+/// Options controlling PNG encoding behavior.
+pub struct EncodeOptions {
+	pub filter: FilterStrategy
+}
+
+def EncodeOptions {
+	/// Returns default encoding options (`FilterStrategy.Auto`).
+	pub fun Default() -> EncodeOptions {
+		EncodeOptions{ filter: .Auto }
+	}
+
+	/// Returns encoding options with an explicit scanline `filter` strategy.
+
+	pub fun WithFilter(filter: FilterStrategy) -> EncodeOptions {
+		EncodeOptions{ filter: filter }
+	}
+}
+
+/// Convenience wrapper for `Image.NewRGBA`.
+pub fun NewRGBA(width: I64, height: I64) -> Image {
+	Image.NewRGBA(width, height)
+}
+
+/// Convenience wrapper for `Image.NewRGB`.
+pub fun NewRGB(width: I64, height: I64) -> Image {
+	Image.NewRGB(width, height)
+}
+
+/// Convenience wrapper for `Image.NewGray`.
+pub fun NewGray(width: I64, height: I64) -> Image {
+	Image.NewGray(width, height)
+}
+
+/// Convenience wrapper for `Image.NewGrayAlpha`.
+pub fun NewGrayAlpha(width: I64, height: I64) -> Image {
+	Image.NewGrayAlpha(width, height)
+}
+
+/// Convenience wrapper for `Image.NewPalette`.
+pub fun NewPalette(width: I64, height: I64, palette: List[U8]) -> Image {
+	Image.NewPalette(width, height, palette)
+}
+
+/// Convenience wrapper for `Image.NewPaletteWithAlpha`.
+pub fun NewPaletteWithAlpha(width: I64, height: I64, palette: List[U8], trns: List[U8]) -> Image {
+	Image.NewPaletteWithAlpha(width, height, palette, trns)
+}
+
+fun ReadU32BE(data: List[U8], off: I64) -> U32 {
+	let b0 = data[off] as U32
+	let b1 = data[off + 1] as U32
+	let b2 = data[off + 2] as U32
+	let b3 = data[off + 3] as U32
+	b0 << 24 | b1 << 16 | b2 << 8 | b3
+}
+
+fun WriteU32BE(out: List[U8], v: U32) {
+	out.Push((v >> 24 & 0xFF as U32) as U8)
+	out.Push((v >> 16 & 0xFF as U32) as U8)
+	out.Push((v >> 8 & 0xFF as U32) as U8)
+	out.Push((v & 0xFF as U32) as U8)
+}
+
+fun WriteChunk(out: List[U8], chunkType: U32, payload: List[U8]) {
+	WriteU32BE(out, payload.Len() as U32)
+	let typeStart = out.Len()
+	WriteU32BE(out, chunkType)
+	var i: I64 = 0
+	for i < payload.Len() {
+		out.Push(payload[i])
+		i += 1
+	}
+	let crc = Crc32Slice(out, typeStart, 4 + payload.Len())
+	WriteU32BE(out, crc)
+}
+
+fun HasValidSignature(data: List[U8]) -> Bool {
+	if data.Len() < 8 { return false }
+	data[0] == 0x89 as U8 && data[1] == 0x50 as U8 && data[2] == 0x4E as U8 && data[3] == 0x47 as U8 && data[4] == 0x0D as U8 && data[5] == 0x0A as U8 && data[6] == 0x1A as U8 && data[7] == 0x0A as U8
+}
+
+fun StringToBytes(s: String) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < s.Len() {
+		out.Push(s.ByteAt(i))
+		i += 1
+	}
+	out
+}
+
+/// Decodes a PNG byte buffer into an `Image`.
+pub fun Decode(data: List[U8]) -> Image ! PngError {
+	if !HasValidSignature(data) {
+		return .Err(PngError.New(.InvalidSignature, "png: invalid PNG file signature"))
+	}
+
+	var pos: I64 = 8
+	var seenIhdr = false
+	var seenPlte = false
+	var seenTrns = false
+	var seenIdat = false
+	var idatFinished = false
+	var seenIend = false
+
+	var width: I64 = 0
+	var height: I64 = 0
+	var bitDepth: U8 = 0 as U8
+	var colorType: U8 = 0 as U8
+	let palette: List[U8] = []
+	let trns: List[U8] = []
+	let idatBuf: List[U8] = []
+
+	for pos < data.Len() && !seenIend {
+		if pos + 12 > data.Len() {
+			return .Err(PngError.New(.InvalidChunk, "png: truncated chunk header"))
+		}
+		let chunkLenU32 = ReadU32BE(data, pos)
+		if chunkLenU32 > 0x7FFFFFFF as U32 {
+			return .Err(PngError.New(.InvalidChunk, "png: chunk length exceeds 2^31-1"))
+		}
+		let chunkLen = chunkLenU32 as I64
+		let chunkType = ReadU32BE(data, pos + 4)
+		let dataStart = pos + 8
+		let crcPos = dataStart + chunkLen
+		if crcPos + 4 > data.Len() {
+			return .Err(PngError.New(.InvalidChunk, "png: truncated chunk payload or CRC"))
+		}
+
+		let expectedCrc = ReadU32BE(data, crcPos)
+		let actualCrc = Crc32Slice(data, pos + 4, 4 + chunkLen)
+		if actualCrc != expectedCrc {
+			return .Err(PngError.New(.CrcMismatch, "png: chunk CRC-32 mismatch"))
+		}
+
+		if !seenIhdr {
+			if chunkType != CHUNK_IHDR {
+				return .Err(PngError.New(.InvalidChunk, "png: first chunk must be IHDR"))
+			}
+			if chunkLen != 13 {
+				return .Err(PngError.New(.InvalidChunk, "png: IHDR chunk must be 13 bytes"))
+			}
+			width = ReadU32BE(data, dataStart) as I64
+			height = ReadU32BE(data, dataStart + 4) as I64
+			bitDepth = data[dataStart + 8]
+			colorType = data[dataStart + 9]
+			let compMethod = data[dataStart + 10]
+			let filterMethod = data[dataStart + 11]
+			let interlaceMethod = data[dataStart + 12]
+
+			if width <= 0 || height <= 0 {
+				return .Err(PngError.New(.InvalidFormat, "png: image dimensions must be positive"))
+			}
+			if bitDepth != 8 as U8 {
+				return .Err(PngError.New(.UnsupportedFeature, "png: only 8-bit depth is supported"))
+			}
+			_ = try BytesPerPixelForColorType(colorType)
+			if compMethod != 0 as U8 {
+				return .Err(PngError.New(.InvalidFormat, "png: invalid compression method in IHDR"))
+			}
+			if filterMethod != 0 as U8 {
+				return .Err(PngError.New(.InvalidFormat, "png: invalid filter method in IHDR"))
+			}
+			if interlaceMethod != 0 as U8 {
+				return .Err(PngError.New(.UnsupportedFeature, "png: interlaced PNG is not supported"))
+			}
+			seenIhdr = true
+		} else if chunkType == CHUNK_IHDR {
+			return .Err(PngError.New(.InvalidChunk, "png: duplicate IHDR chunk"))
+		} else if chunkType == CHUNK_PLTE {
+			if seenPlte {
+				return .Err(PngError.New(.InvalidChunk, "png: duplicate PLTE chunk"))
+			}
+			if seenIdat {
+				return .Err(PngError.New(.InvalidChunk, "png: PLTE chunk must appear before IDAT"))
+			}
+			if colorType == COLOR_GRAY || colorType == COLOR_GRAY_ALPHA {
+				return .Err(PngError.New(.InvalidChunk, "png: PLTE chunk forbidden for grayscale PNG"))
+			}
+			if chunkLen == 0 || chunkLen % 3 != 0 || chunkLen > 768 {
+				return .Err(PngError.New(.InvalidChunk, "png: invalid PLTE chunk length"))
+			}
+			var i: I64 = 0
+			for i < chunkLen {
+				palette.Push(data[dataStart + i])
+				i += 1
+			}
+			seenPlte = true
+		} else if chunkType == CHUNK_TRNS {
+			if seenTrns {
+				return .Err(PngError.New(.InvalidChunk, "png: duplicate tRNS chunk"))
+			}
+			if seenIdat {
+				return .Err(PngError.New(.InvalidChunk, "png: tRNS chunk must appear before IDAT"))
+			}
+			if colorType == COLOR_GRAY_ALPHA || colorType == COLOR_RGBA {
+				return .Err(PngError.New(.InvalidChunk, "png: tRNS chunk forbidden for alpha color types"))
+			}
+			if colorType == COLOR_PALETTE {
+				if !seenPlte {
+					return .Err(PngError.New(.InvalidChunk, "png: tRNS chunk must appear after PLTE"))
+				}
+				if chunkLen > palette.Len() / 3 {
+					return .Err(PngError.New(.InvalidChunk, "png: tRNS chunk exceeds palette entry count"))
+				}
+			} else if colorType == COLOR_GRAY && chunkLen != 2 {
+				return .Err(PngError.New(.InvalidChunk, "png: invalid tRNS length for grayscale PNG"))
+			} else if colorType == COLOR_RGB && chunkLen != 6 {
+				return .Err(PngError.New(.InvalidChunk, "png: invalid tRNS length for RGB PNG"))
+			}
+			var i: I64 = 0
+			for i < chunkLen {
+				trns.Push(data[dataStart + i])
+				i += 1
+			}
+			seenTrns = true
+		} else if chunkType == CHUNK_IDAT {
+			if idatFinished {
+				return .Err(PngError.New(.InvalidChunk, "png: IDAT chunks must be consecutive"))
+			}
+			seenIdat = true
+			var i: I64 = 0
+			for i < chunkLen {
+				idatBuf.Push(data[dataStart + i])
+				i += 1
+			}
+		} else if chunkType == CHUNK_IEND {
+			if chunkLen != 0 {
+				return .Err(PngError.New(.InvalidChunk, "png: IEND chunk must be empty"))
+			}
+			seenIend = true
+		} else {
+			if seenIdat {
+				idatFinished = true
+			}
+			// Check ancillary bit (bit 5 of first chunk type byte): 0 = critical, 1 = ancillary.
+			let isCritical = chunkType >> 24 & 0x20 as U32 == 0 as U32
+			if isCritical {
+				return .Err(PngError.New(.UnsupportedFeature, "png: unknown critical chunk"))
+			}
+		}
+
+		pos = crcPos + 4
+	}
+
+	if !seenIhdr {
+		return .Err(PngError.New(.InvalidFormat, "png: missing IHDR chunk"))
+	}
+	if !seenIend {
+		return .Err(PngError.New(.InvalidFormat, "png: missing IEND chunk"))
+	}
+	if !seenIdat {
+		return .Err(PngError.New(.InvalidFormat, "png: missing IDAT chunk"))
+	}
+	if colorType == COLOR_PALETTE && !seenPlte {
+		return .Err(PngError.New(.InvalidFormat, "png: missing PLTE chunk for palette PNG"))
+	}
+
+	let bpp = try BytesPerPixelForColorType(colorType)
+	let rawScanlines = try ZlibDecompress(idatBuf)
+	let pixels = try UnfilterScanlines(rawScanlines, width, height, bpp)
+
+	if colorType == COLOR_PALETTE {
+		let palCount = palette.Len() / 3
+		var i: I64 = 0
+		for i < pixels.Len() {
+			if pixels[i] as I64 >= palCount {
+				return .Err(PngError.New(.InvalidFormat, "png: pixel palette index out of range"))
+			}
+			i += 1
+		}
+	}
+
+	.Ok(Image{
+		width: width
+		height: height
+		colorType: colorType
+		bitDepth: bitDepth
+		pixels: pixels
+		palette: palette
+		trns: trns
+	})
+}
+
+/// Reads a PNG file from disk and decodes it into an `Image`.
+pub fun DecodeFile(filePath: String) -> Image ! PngError {
+	let raw = match fs.ReadText(filePath) {
+		.Ok(s) => s
+		.Err(e) => return .Err(PngError.New(.IoError, "png: failed to read file: " + e.ToString()))
+	}
+	Decode(StringToBytes(raw))
+}
+
+/// Encodes `img` into a PNG byte buffer using default options (`FilterStrategy.Auto`).
+pub fun Encode(img: Image) -> List[U8] ! PngError {
+	EncodeWithOptions(img, EncodeOptions.Default())
+}
+
+/// Encodes `img` into a PNG byte buffer using explicit `opts`.
+pub fun EncodeWithOptions(img: Image, opts: EncodeOptions) -> List[U8] ! PngError {
+	if img.width <= 0 || img.height <= 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: image dimensions must be positive"))
+	}
+	if img.bitDepth != 8 as U8 {
+		return .Err(PngError.New(.UnsupportedFeature, "png: only 8-bit depth is supported"))
+	}
+	let bpp = try BytesPerPixelForColorType(img.colorType)
+	let expectedPixels = img.width * img.height * bpp
+	if img.pixels.Len() != expectedPixels {
+		return .Err(PngError.New(.InvalidFormat, "png: pixel buffer size does not match image dimensions"))
+	}
+
+	if img.colorType == COLOR_PALETTE {
+		if img.palette.Len() == 0 || img.palette.Len() % 3 != 0 || img.palette.Len() > 768 {
+			return .Err(PngError.New(.InvalidFormat, "png: palette must have 1..256 RGB entries"))
+		}
+		let palCount = img.palette.Len() / 3
+		if img.trns.Len() > palCount {
+			return .Err(PngError.New(.InvalidFormat, "png: tRNS length exceeds palette entry count"))
+		}
+		var i: I64 = 0
+		for i < img.pixels.Len() {
+			if img.pixels[i] as I64 >= palCount {
+				return .Err(PngError.New(.InvalidFormat, "png: pixel palette index out of range"))
+			}
+			i += 1
+		}
+	}
+
+	let out: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8]
+
+	// IHDR
+	let ihdr: List[U8] = []
+	WriteU32BE(ihdr, img.width as U32)
+	WriteU32BE(ihdr, img.height as U32)
+	ihdr.Push(8 as U8)
+	ihdr.Push(img.colorType)
+	ihdr.Push(0 as U8)
+	ihdr.Push(0 as U8)
+	ihdr.Push(0 as U8)
+	WriteChunk(out, CHUNK_IHDR, ihdr)
+
+	// PLTE & optional tRNS
+	if img.colorType == COLOR_PALETTE {
+		WriteChunk(out, CHUNK_PLTE, img.palette)
+		if img.trns.Len() > 0 {
+			WriteChunk(out, CHUNK_TRNS, img.trns)
+		}
+	} else if img.trns.Len() > 0 {
+		if img.colorType == COLOR_GRAY && img.trns.Len() == 2 {
+			WriteChunk(out, CHUNK_TRNS, img.trns)
+		} else if img.colorType == COLOR_RGB && img.trns.Len() == 6 {
+			WriteChunk(out, CHUNK_TRNS, img.trns)
+		}
+	}
+
+	// IDAT
+	let filtered = FilterScanlines(img.pixels, img.width, img.height, bpp, opts.filter)
+	let compressed = ZlibCompress(filtered)
+	WriteChunk(out, CHUNK_IDAT, compressed)
+
+	// IEND
+	WriteChunk(out, CHUNK_IEND, [])
+
+	.Ok(out)
+}
+
+/// Encodes `img` and writes the resulting PNG file to `filePath`.
+pub fun EncodeFile(img: Image, filePath: String) -> Unit ! PngError {
+	let bytes = try Encode(img)
+	match fs.WriteBytes(filePath, bytes) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(PngError.New(.IoError, "png: failed to write file: " + e.ToString()))
+	}
+}

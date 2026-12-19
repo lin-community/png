@@ -1,0 +1,92 @@
+# png
+
+Pure-Lin PNG image encoder and decoder library for the [Lin](https://github.com/linlang-dev/lin) programming language.
+
+纯 Lin 实现的 PNG 图像编解码库，支持常见 8 位色彩类型、全部 5 种扫描行滤波器以及零外部依赖的纯 Lin zlib / DEFLATE 编解码。
+
+## Features / 核心特性
+
+- **8-bit PNG Color Types**:
+  - Grayscale (`COLOR_GRAY = 0`)
+  - RGB (`COLOR_RGB = 2`)
+  - Palette / Indexed (`COLOR_PALETTE = 3`) with `PLTE` and optional `tRNS`
+  - Grayscale + Alpha (`COLOR_GRAY_ALPHA = 4`)
+  - RGBA (`COLOR_RGBA = 6`)
+- **All 5 Scanline Filters**: `None (0)`, `Sub (1)`, `Up (2)`, `Average (3)`, and `Paeth (4)` on both decode and encode, plus adaptive `FilterStrategy.Auto` selection.
+- **Convenient Pixel Buffer API**: `Image`, `Color`, `NewRGBA`, `NewRGB`, `NewGray`, `NewGrayAlpha`, `NewPalette`, `NewPaletteWithAlpha`, `GetPixel`, `SetPixel`, `GetIndex`, `SetIndex`, `ToRGBA`.
+- **Strict Validation**: Verifies PNG signature, chunk structure, IEEE 802.3 CRC-32 per chunk, RFC 1950 zlib header & Adler-32 checksum, scanline filter types, palette bounds, and critical/ancillary chunk rules.
+- **Zero External Dependencies**: Self-contained pure-Lin implementation (including RFC 1951 DEFLATE and RFC 1950 zlib).
+
+## Installation / 安装
+
+Add `lin-community/png` to your `lin.toml`:
+
+```toml
+[dependencies]
+"lin-community/png" = "0.1.0"
+```
+
+Then fetch and build:
+
+```bash
+lin fetch
+lin build
+```
+
+## Usage / 使用示例
+
+```lin
+import png
+
+pub fun Main() -> I64 {
+	// 1. Create a 2x2 RGBA image
+	let img = png.NewRGBA(2, 2)
+	_ = img.SetPixel(0, 0, png.Color.Rgba(255 as U8, 0 as U8, 0 as U8, 255 as U8))
+	_ = img.SetPixel(1, 0, png.Color.Rgba(0 as U8, 255 as U8, 0 as U8, 255 as U8))
+	_ = img.SetPixel(0, 1, png.Color.Rgba(0 as U8, 0 as U8, 255 as U8, 128 as U8))
+	_ = img.SetPixel(1, 1, png.Color.Rgba(255 as U8, 255 as U8, 255 as U8, 0 as U8))
+
+	// 2. Encode to PNG bytes (or use png.EncodeFile)
+	let bytes = match png.Encode(img) {
+		.Ok(b) => b
+		.Err(e) => {
+			Println("encode error: " + e.ToString())
+			return 1
+		}
+	}
+
+	// 3. Decode back and inspect pixels
+	let decoded = match png.Decode(bytes) {
+		.Ok(d) => d
+		.Err(e) => {
+			Println("decode error: " + e.ToString())
+			return 1
+		}
+	}
+	match decoded.GetPixel(0, 0) {
+		.Ok(c) => Println("pixel(0,0) r=" + (c.r as I64).ToString())
+		.Err(e) => Println("pixel error: " + e.ToString())
+	}
+	0
+}
+```
+
+## API Overview / API 概览
+
+- **Codec**: `Decode`, `DecodeFile`, `Encode`, `EncodeWithOptions`, `EncodeFile`, `EncodeOptions` (`Default`, `WithFilter`).
+- **Color & Image**: `Color` (`Rgba`, `Rgb`, `Gray`, `GrayAlpha`), `Image` (`NewRGBA`, `NewRGB`, `NewGray`, `NewGrayAlpha`, `NewPalette`, `NewPaletteWithAlpha`, `BytesPerPixel`, `GetPixel`, `SetPixel`, `GetIndex`, `SetIndex`, `ToRGBA`), top-level `NewRGBA`, `NewRGB`, `NewGray`, `NewGrayAlpha`, `NewPalette`, `NewPaletteWithAlpha`.
+- **Constants & Filters**: `COLOR_GRAY`, `COLOR_RGB`, `COLOR_PALETTE`, `COLOR_GRAY_ALPHA`, `COLOR_RGBA`, `FILTER_NONE`, `FILTER_SUB`, `FILTER_UP`, `FILTER_AVERAGE`, `FILTER_PAETH`, `FilterStrategy` (`None`, `Sub`, `Up`, `Average`, `Paeth`, `Auto`), `PaethPredictor`, `FilterScanlines`, `UnfilterScanlines`.
+- **Low-level Helpers**: `Crc32Bytes`, `Adler32`, `Deflate`, `Inflate`, `ZlibCompress`, `ZlibDecompress`.
+- **Errors**: `PngError`, `PngErrorKind` (`InvalidSignature`, `InvalidFormat`, `InvalidChunk`, `CrcMismatch`, `UnsupportedFeature`, `CorruptZlib`, `CorruptDeflate`, `InvalidFilter`, `OutOfBounds`, `IoError`).
+
+## Development / 开发与测试
+
+```bash
+lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache -v .
+```
+
+## License / 许可证
+
+Apache-2.0. See [LICENSE](LICENSE).
