@@ -24,7 +24,7 @@ Add `lin-community/png` to your `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/png" = "0.1.0"
+"lin-community/png" = "0.1.1"
 ```
 
 Then fetch and build:
