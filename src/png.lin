@@ -21,6 +21,12 @@ pub const COLOR_GRAY_ALPHA: U8 = 4 as U8
 /// PNG color type 6: 8-bit RGBA (Truecolor with Alpha).
 pub const COLOR_RGBA: U8 = 6 as U8
 
+/// Maximum PNG image width or height allowed by the PNG specification (`2^31 - 1`).
+pub const MAX_DIMENSION: I64 = 0x7FFFFFFF
+
+/// Default cap on decompressed scanline / zlib payload bytes (256 MiB) to bound bombs.
+pub const MAX_DECOMPRESSED_BYTES: I64 = DEFAULT_MAX_OUTPUT_BYTES
+
 const CHUNK_IHDR: U32 = 0x49484452 as U32
 const CHUNK_PLTE: U32 = 0x504C5445 as U32
 const CHUNK_TRNS: U32 = 0x74524E53 as U32
@@ -101,6 +107,39 @@ fun MakeZeroBytes(n: I64) -> List[U8] {
 	out
 }
 
+/// Returns `width * height * bpp`, `0` for non-positive dimensions, or `-1` on I64 overflow.
+fun SafePixelByteLen(width: I64, height: I64, bpp: I64) -> I64 {
+	if width <= 0 || height <= 0 || bpp <= 0 { return 0 }
+	if width > 0x7FFFFFFFFFFFFFFF / bpp { return -1 }
+	let rowBytes = width * bpp
+	if height > 0x7FFFFFFFFFFFFFFF / rowBytes { return -1 }
+	rowBytes * height
+}
+
+/// Computes `width * bpp` with overflow validation.
+fun CheckedRowBytes(width: I64, bpp: I64) -> I64 ! PngError {
+	if width <= 0 || bpp <= 0 || width > MAX_DIMENSION {
+		return .Err(PngError.New(.InvalidFormat, "png: invalid image dimensions"))
+	}
+	if width > 0x7FFFFFFFFFFFFFFF / bpp {
+		return .Err(PngError.New(.InvalidFormat, "png: row byte length overflows"))
+	}
+	.Ok(width * bpp)
+}
+
+/// Computes `height * (1 + width * bpp)` with overflow validation.
+fun CheckedScanlineBytes(width: I64, height: I64, bpp: I64) -> I64 ! PngError {
+	let rowBytes = try CheckedRowBytes(width, bpp)
+	if height <= 0 || height > MAX_DIMENSION {
+		return .Err(PngError.New(.InvalidFormat, "png: invalid image dimensions"))
+	}
+	let rowStride = rowBytes + 1
+	if height > 0x7FFFFFFFFFFFFFFF / rowStride {
+		return .Err(PngError.New(.InvalidFormat, "png: scanline byte length overflows"))
+	}
+	.Ok(height * rowStride)
+}
+
 fun BytesPerPixelForColorType(colorType: U8) -> I64 ! PngError {
 	if colorType == COLOR_GRAY { return .Ok(1) }
 	if colorType == COLOR_RGB { return .Ok(3) }
@@ -113,14 +152,20 @@ fun BytesPerPixelForColorType(colorType: U8) -> I64 ! PngError {
 def Image {
 	/// Creates a zero-initialized 8-bit RGBA image.
 	pub fun NewRGBA(width: I64, height: I64) -> Image {
-		let w = if width > 0 { width } else { 0 }
-		let h = if height > 0 { height } else { 0 }
+		var w = if width > 0 { width } else { 0 }
+		var h = if height > 0 { height } else { 0 }
+		var byteLen = SafePixelByteLen(w, h, 4)
+		if byteLen < 0 {
+			w = 0
+			h = 0
+			byteLen = 0
+		}
 		Image{
 			width: w
 			height: h
 			colorType: COLOR_RGBA
 			bitDepth: 8 as U8
-			pixels: MakeZeroBytes(w * h * 4)
+			pixels: MakeZeroBytes(byteLen)
 			palette: []
 			trns: []
 		}
@@ -129,14 +174,20 @@ def Image {
 	/// Creates a zero-initialized 8-bit RGB image.
 
 	pub fun NewRGB(width: I64, height: I64) -> Image {
-		let w = if width > 0 { width } else { 0 }
-		let h = if height > 0 { height } else { 0 }
+		var w = if width > 0 { width } else { 0 }
+		var h = if height > 0 { height } else { 0 }
+		var byteLen = SafePixelByteLen(w, h, 3)
+		if byteLen < 0 {
+			w = 0
+			h = 0
+			byteLen = 0
+		}
 		Image{
 			width: w
 			height: h
 			colorType: COLOR_RGB
 			bitDepth: 8 as U8
-			pixels: MakeZeroBytes(w * h * 3)
+			pixels: MakeZeroBytes(byteLen)
 			palette: []
 			trns: []
 		}
@@ -145,14 +196,20 @@ def Image {
 	/// Creates a zero-initialized 8-bit Grayscale image.
 
 	pub fun NewGray(width: I64, height: I64) -> Image {
-		let w = if width > 0 { width } else { 0 }
-		let h = if height > 0 { height } else { 0 }
+		var w = if width > 0 { width } else { 0 }
+		var h = if height > 0 { height } else { 0 }
+		var byteLen = SafePixelByteLen(w, h, 1)
+		if byteLen < 0 {
+			w = 0
+			h = 0
+			byteLen = 0
+		}
 		Image{
 			width: w
 			height: h
 			colorType: COLOR_GRAY
 			bitDepth: 8 as U8
-			pixels: MakeZeroBytes(w * h)
+			pixels: MakeZeroBytes(byteLen)
 			palette: []
 			trns: []
 		}
@@ -161,14 +218,20 @@ def Image {
 	/// Creates a zero-initialized 8-bit Grayscale+Alpha image.
 
 	pub fun NewGrayAlpha(width: I64, height: I64) -> Image {
-		let w = if width > 0 { width } else { 0 }
-		let h = if height > 0 { height } else { 0 }
+		var w = if width > 0 { width } else { 0 }
+		var h = if height > 0 { height } else { 0 }
+		var byteLen = SafePixelByteLen(w, h, 2)
+		if byteLen < 0 {
+			w = 0
+			h = 0
+			byteLen = 0
+		}
 		Image{
 			width: w
 			height: h
 			colorType: COLOR_GRAY_ALPHA
 			bitDepth: 8 as U8
-			pixels: MakeZeroBytes(w * h * 2)
+			pixels: MakeZeroBytes(byteLen)
 			palette: []
 			trns: []
 		}
@@ -177,14 +240,20 @@ def Image {
 	/// Creates a zero-initialized 8-bit Palette (Indexed) image with RGB `palette` bytes.
 
 	pub fun NewPalette(width: I64, height: I64, palette: List[U8]) -> Image {
-		let w = if width > 0 { width } else { 0 }
-		let h = if height > 0 { height } else { 0 }
+		var w = if width > 0 { width } else { 0 }
+		var h = if height > 0 { height } else { 0 }
+		var byteLen = SafePixelByteLen(w, h, 1)
+		if byteLen < 0 {
+			w = 0
+			h = 0
+			byteLen = 0
+		}
 		Image{
 			width: w
 			height: h
 			colorType: COLOR_PALETTE
 			bitDepth: 8 as U8
-			pixels: MakeZeroBytes(w * h)
+			pixels: MakeZeroBytes(byteLen)
 			palette: palette
 			trns: []
 		}
@@ -193,14 +262,20 @@ def Image {
 	/// Creates a zero-initialized 8-bit Palette (Indexed) image with RGB `palette` and `trns` alpha entries.
 
 	pub fun NewPaletteWithAlpha(width: I64, height: I64, palette: List[U8], trns: List[U8]) -> Image {
-		let w = if width > 0 { width } else { 0 }
-		let h = if height > 0 { height } else { 0 }
+		var w = if width > 0 { width } else { 0 }
+		var h = if height > 0 { height } else { 0 }
+		var byteLen = SafePixelByteLen(w, h, 1)
+		if byteLen < 0 {
+			w = 0
+			h = 0
+			byteLen = 0
+		}
 		Image{
 			width: w
 			height: h
 			colorType: COLOR_PALETTE
 			bitDepth: 8 as U8
-			pixels: MakeZeroBytes(w * h)
+			pixels: MakeZeroBytes(byteLen)
 			palette: palette
 			trns: trns
 		}
@@ -230,7 +305,7 @@ def Image {
 		if self.colorType == COLOR_GRAY {
 			let v = self.pixels[off]
 			var a: U8 = 255 as U8
-			if self.trns.Len() == 2 && self.trns[1] == v {
+			if self.trns.Len() == 2 && self.trns[0] == 0 as U8 && self.trns[1] == v {
 				a = 0 as U8
 			}
 			return .Ok(Color.Rgba(v, v, v, a))
@@ -245,7 +320,7 @@ def Image {
 			let g = self.pixels[off + 1]
 			let b = self.pixels[off + 2]
 			var a: U8 = 255 as U8
-			if self.trns.Len() == 6 && self.trns[1] == r && self.trns[3] == g && self.trns[5] == b {
+			if self.trns.Len() == 6 && self.trns[0] == 0 as U8 && self.trns[1] == r && self.trns[2] == 0 as U8 && self.trns[3] == g && self.trns[4] == 0 as U8 && self.trns[5] == b {
 				a = 0 as U8
 			}
 			return .Ok(Color.Rgba(r, g, b, a))
@@ -447,8 +522,16 @@ fun StringToBytes(s: String) -> List[U8] {
 	out
 }
 
-/// Decodes a PNG byte buffer into an `Image`.
+/// Decodes a PNG byte buffer into an `Image` with the default 256 MiB decompressed-size limit.
 pub fun Decode(data: List[U8]) -> Image ! PngError {
+	DecodeWithLimit(data, MAX_DECOMPRESSED_BYTES)
+}
+
+/// Decodes a PNG byte buffer, rejecting images whose decompressed scanline payload exceeds `maxDecompressedBytes`.
+pub fun DecodeWithLimit(data: List[U8], maxDecompressedBytes: I64) -> Image ! PngError {
+	if maxDecompressedBytes < 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: decompressed size limit cannot be negative"))
+	}
 	if !HasValidSignature(data) {
 		return .Err(PngError.New(.InvalidSignature, "png: invalid PNG file signature"))
 	}
@@ -465,6 +548,8 @@ pub fun Decode(data: List[U8]) -> Image ! PngError {
 	var height: I64 = 0
 	var bitDepth: U8 = 0 as U8
 	var colorType: U8 = 0 as U8
+	var expectedRawLen: I64 = -1
+	var imageBpp: I64 = 0
 	let palette: List[U8] = []
 	let trns: List[U8] = []
 	let idatBuf: List[U8] = []
@@ -509,10 +594,17 @@ pub fun Decode(data: List[U8]) -> Image ! PngError {
 			if width <= 0 || height <= 0 {
 				return .Err(PngError.New(.InvalidFormat, "png: image dimensions must be positive"))
 			}
+			if width > MAX_DIMENSION || height > MAX_DIMENSION {
+				return .Err(PngError.New(.InvalidFormat, "png: image dimensions exceed PNG maximum of 2^31-1"))
+			}
 			if bitDepth != 8 as U8 {
 				return .Err(PngError.New(.UnsupportedFeature, "png: only 8-bit depth is supported"))
 			}
-			_ = try BytesPerPixelForColorType(colorType)
+			imageBpp = try BytesPerPixelForColorType(colorType)
+			expectedRawLen = try CheckedScanlineBytes(width, height, imageBpp)
+			if expectedRawLen > maxDecompressedBytes {
+				return .Err(PngError.New(.InvalidFormat, "png: decompressed scanline payload exceeds configured limit"))
+			}
 			if compMethod != 0 as U8 {
 				return .Err(PngError.New(.InvalidFormat, "png: invalid compression method in IHDR"))
 			}
@@ -614,8 +706,11 @@ pub fun Decode(data: List[U8]) -> Image ! PngError {
 		return .Err(PngError.New(.InvalidFormat, "png: missing PLTE chunk for palette PNG"))
 	}
 
-	let bpp = try BytesPerPixelForColorType(colorType)
-	let rawScanlines = try ZlibDecompress(idatBuf)
+	let bpp = imageBpp
+	if bpp <= 0 || expectedRawLen < 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: missing IHDR metadata"))
+	}
+	let rawScanlines = try ZlibDecompressWithLimit(idatBuf, expectedRawLen)
 	let pixels = try UnfilterScanlines(rawScanlines, width, height, bpp)
 
 	if colorType == COLOR_PALETTE {
@@ -659,11 +754,17 @@ pub fun EncodeWithOptions(img: Image, opts: EncodeOptions) -> List[U8] ! PngErro
 	if img.width <= 0 || img.height <= 0 {
 		return .Err(PngError.New(.InvalidFormat, "png: image dimensions must be positive"))
 	}
+	if img.width > MAX_DIMENSION || img.height > MAX_DIMENSION {
+		return .Err(PngError.New(.InvalidFormat, "png: image dimensions exceed PNG maximum of 2^31-1"))
+	}
 	if img.bitDepth != 8 as U8 {
 		return .Err(PngError.New(.UnsupportedFeature, "png: only 8-bit depth is supported"))
 	}
 	let bpp = try BytesPerPixelForColorType(img.colorType)
-	let expectedPixels = img.width * img.height * bpp
+	let expectedPixels = SafePixelByteLen(img.width, img.height, bpp)
+	if expectedPixels < 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: image byte size overflows"))
+	}
 	if img.pixels.Len() != expectedPixels {
 		return .Err(PngError.New(.InvalidFormat, "png: pixel buffer size does not match image dimensions"))
 	}

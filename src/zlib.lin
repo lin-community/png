@@ -1,5 +1,8 @@
 //! Pure-Lin CRC-32, Adler-32, RFC 1951 DEFLATE, and RFC 1950 zlib codec.
 
+/// Default cap (256 MiB) on inflated / decompressed output bytes.
+pub const DEFAULT_MAX_OUTPUT_BYTES: I64 = 256 * 1024 * 1024
+
 /// Computes the IEEE 802.3 CRC-32 checksum of `data`.
 pub fun Crc32Bytes(data: List[U8]) -> U32 {
 	let table = MakeCrc32Table()
@@ -151,7 +154,7 @@ def BitReader {
 		.Err(PngError.New(.CorruptDeflate, "png: invalid huffman code"))
 	}
 
-	fun InflateHuffmanBlock(var self, litTree: HuffmanTree, distTree: HuffmanTree, out: List[U8]) -> Unit ! PngError {
+	fun InflateHuffmanBlock(var self, litTree: HuffmanTree, distTree: HuffmanTree, out: List[U8], maxOutput: I64) -> Unit ! PngError {
 		let lenBase = LengthBaseTable()
 		let lenExtra = LengthExtraTable()
 		let distBase = DistBaseTable()
@@ -160,6 +163,9 @@ def BitReader {
 		for true {
 			let sym = try self.DecodeSymbol(litTree)
 			if sym < 256 {
+				if out.Len() >= maxOutput {
+					return .Err(PngError.New(.CorruptDeflate, "png: deflate output exceeds configured limit"))
+				}
 				out.Push(sym as U8)
 			} else if sym == 256 {
 				return .Ok(.())
@@ -186,6 +192,9 @@ def BitReader {
 				if dist <= 0 || dist > out.Len() {
 					return .Err(PngError.New(.CorruptDeflate, "png: deflate back-reference exceeds output window"))
 				}
+				if out.Len() > maxOutput - length {
+					return .Err(PngError.New(.CorruptDeflate, "png: deflate output exceeds configured limit"))
+				}
 
 				var k: I64 = 0
 				for k < length {
@@ -198,7 +207,7 @@ def BitReader {
 		.Ok(.())
 	}
 
-	fun InflateStream(var self, out: List[U8]) -> Unit ! PngError {
+	fun InflateStream(var self, out: List[U8], maxOutput: I64) -> Unit ! PngError {
 		let clOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 		var done = false
 		for !done {
@@ -212,6 +221,9 @@ def BitReader {
 				if len ^ 0xFFFF != nlen {
 					return .Err(PngError.New(.CorruptDeflate, "png: stored deflate block LEN/NLEN mismatch"))
 				}
+				if len > maxOutput - out.Len() {
+					return .Err(PngError.New(.CorruptDeflate, "png: deflate output exceeds configured limit"))
+				}
 				var i: I64 = 0
 				for i < len {
 					let b = try self.ReadAlignedByte()
@@ -221,7 +233,7 @@ def BitReader {
 			} else if btype == 1 {
 				let litTree = try BuildFixedLitLenTree()
 				let distTree = try BuildFixedDistTree()
-				try self.InflateHuffmanBlock(litTree, distTree, out)
+				try self.InflateHuffmanBlock(litTree, distTree, out, maxOutput)
 			} else if btype == 2 {
 				let hlit = try self.ReadBits(5) + 257
 				let hdist = try self.ReadBits(5) + 1
@@ -297,7 +309,7 @@ def BitReader {
 
 				let litTree = try BuildHuffman(litLens)
 				let distTree = try BuildHuffman(distLens)
-				try self.InflateHuffmanBlock(litTree, distTree, out)
+				try self.InflateHuffmanBlock(litTree, distTree, out, maxOutput)
 			} else {
 				return .Err(PngError.New(.CorruptDeflate, "png: reserved deflate block type 3"))
 			}
@@ -534,7 +546,7 @@ fun DeflateStored(data: List[U8]) -> List[U8] {
 			chunk = 65535
 		}
 		let isFinal = pos + chunk >= n
-		out.Push(if isFinal { 1 } else { 0 } as U8)
+		out.Push((if isFinal { 1 } else { 0 }) as U8)
 		out.Push((chunk & 0xFF) as U8)
 		out.Push((chunk >> 8 & 0xFF) as U8)
 		let nlen = chunk ^ 0xFFFF
@@ -654,12 +666,20 @@ pub fun Deflate(data: List[U8]) -> List[U8] {
 	fixedOut
 }
 
-/// Decompresses a raw RFC 1951 DEFLATE byte stream.
-pub fun Inflate(data: List[U8]) -> List[U8] ! PngError {
+/// Decompresses a raw RFC 1951 DEFLATE byte stream with a caller-specified output byte limit.
+pub fun InflateWithLimit(data: List[U8], maxOutput: I64) -> List[U8] ! PngError {
+	if maxOutput < 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: inflate output limit cannot be negative"))
+	}
 	var reader = BitReader.NewAt(data, 0)
 	let out: List[U8] = []
-	try reader.InflateStream(out)
+	try reader.InflateStream(out, maxOutput)
 	.Ok(out)
+}
+
+/// Decompresses a raw RFC 1951 DEFLATE byte stream with the default output limit.
+pub fun Inflate(data: List[U8]) -> List[U8] ! PngError {
+	InflateWithLimit(data, DEFAULT_MAX_OUTPUT_BYTES)
 }
 
 /// Compresses `data` into an RFC 1950 zlib stream (2-byte header + DEFLATE + 4-byte Adler-32).
@@ -682,8 +702,11 @@ pub fun ZlibCompress(data: List[U8]) -> List[U8] {
 	out
 }
 
-/// Decompresses an RFC 1950 zlib stream and verifies its header and Adler-32 checksum.
-pub fun ZlibDecompress(data: List[U8]) -> List[U8] ! PngError {
+/// Decompresses an RFC 1950 zlib stream with a caller-specified output byte limit.
+pub fun ZlibDecompressWithLimit(data: List[U8], maxOutput: I64) -> List[U8] ! PngError {
+	if maxOutput < 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: zlib output limit cannot be negative"))
+	}
 	if data.Len() < 6 {
 		return .Err(PngError.New(.CorruptZlib, "png: zlib stream too short"))
 	}
@@ -706,13 +729,16 @@ pub fun ZlibDecompress(data: List[U8]) -> List[U8] ! PngError {
 
 	var reader = BitReader.NewAt(data, 2)
 	let out: List[U8] = []
-	try reader.InflateStream(out)
+	try reader.InflateStream(out, maxOutput)
 	reader.AlignByte()
 
 	let expectedAdler = match reader.ReadAlignedU32BE() {
-
 		.Ok(v) => v
 		.Err(_) => return .Err(PngError.New(.CorruptZlib, "png: missing zlib Adler-32 trailer"))
+	}
+
+	if reader.bitCount != 0 || reader.bytePos != data.Len() {
+		return .Err(PngError.New(.CorruptZlib, "png: trailing bytes after zlib Adler-32 trailer"))
 	}
 
 	let actualAdler = Adler32(out)
@@ -720,4 +746,9 @@ pub fun ZlibDecompress(data: List[U8]) -> List[U8] ! PngError {
 		return .Err(PngError.New(.CorruptZlib, "png: zlib Adler-32 checksum mismatch"))
 	}
 	.Ok(out)
+}
+
+/// Decompresses an RFC 1950 zlib stream and verifies its header and Adler-32 checksum.
+pub fun ZlibDecompress(data: List[U8]) -> List[U8] ! PngError {
+	ZlibDecompressWithLimit(data, DEFAULT_MAX_OUTPUT_BYTES)
 }

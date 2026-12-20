@@ -150,8 +150,18 @@ pub fun FilterScanlines(pixels: List[U8], width: I64, height: I64, bpp: I64, str
 
 /// Reverses PNG scanline filtering on `raw` decompressed IDAT bytes.
 pub fun UnfilterScanlines(raw: List[U8], width: I64, height: I64, bpp: I64) -> List[U8] ! PngError {
+	if width <= 0 || height <= 0 || bpp <= 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: invalid scanline dimensions"))
+	}
+	if width > 0x7FFFFFFF / bpp {
+		return .Err(PngError.New(.InvalidFormat, "png: scanline row size overflows"))
+	}
 	let rowBytes = width * bpp
-	let expectedLen = height * (1 + rowBytes)
+	let rowStride = rowBytes + 1
+	if height > 0x7FFFFFFFFFFFFFFF / rowStride {
+		return .Err(PngError.New(.InvalidFormat, "png: scanline byte length overflows"))
+	}
+	let expectedLen = height * rowStride
 	if raw.Len() != expectedLen {
 		return .Err(PngError.New(.InvalidFormat, "png: decompressed scanline length mismatch"))
 	}
@@ -159,7 +169,10 @@ pub fun UnfilterScanlines(raw: List[U8], width: I64, height: I64, bpp: I64) -> L
 	let out: List[U8] = []
 	var y: I64 = 0
 	for y < height {
-		let srcRowStart = y * (1 + rowBytes)
+		let srcRowStart = y * rowStride
+		if srcRowStart < 0 || srcRowStart + rowStride > raw.Len() {
+			return .Err(PngError.New(.OutOfBounds, "png: scanline read out of bounds"))
+		}
 		let filterType = raw[srcRowStart]
 		let outRowStart = y * rowBytes
 		let prevRowStart = if y > 0 { (y - 1) * rowBytes } else { -1 }

@@ -14,7 +14,8 @@ Pure-Lin PNG image encoder and decoder library for the [Lin](https://github.com/
   - RGBA (`COLOR_RGBA = 6`)
 - **All 5 Scanline Filters**: `None (0)`, `Sub (1)`, `Up (2)`, `Average (3)`, and `Paeth (4)` on both decode and encode, plus adaptive `FilterStrategy.Auto` selection.
 - **Convenient Pixel Buffer API**: `Image`, `Color`, `NewRGBA`, `NewRGB`, `NewGray`, `NewGrayAlpha`, `NewPalette`, `NewPaletteWithAlpha`, `GetPixel`, `SetPixel`, `GetIndex`, `SetIndex`, `ToRGBA`.
-- **Strict Validation**: Verifies PNG signature, chunk structure, IEEE 802.3 CRC-32 per chunk, RFC 1950 zlib header & Adler-32 checksum, scanline filter types, palette bounds, and critical/ancillary chunk rules.
+- **Strict Validation**: Verifies PNG signature, chunk structure, IEEE 802.3 CRC-32 per chunk, RFC 1950 zlib header & Adler-32 checksum (including rejecting trailing bytes after the Adler-32 trailer), scanline filter types, palette bounds, critical/ancillary chunk rules, checked IHDR dimension arithmetic, and high-byte-correct 16-bit tRNS samples.
+- **Decompression Bomb Limits**: `Inflate`, `ZlibDecompress`, and `Decode` default to a 256 MiB output cap; use `InflateWithLimit`, `ZlibDecompressWithLimit`, and `DecodeWithLimit` for custom caps.
 - **Zero External Dependencies**: Self-contained pure-Lin implementation (including RFC 1951 DEFLATE and RFC 1950 zlib).
 
 ## Installation / 安装
@@ -73,10 +74,10 @@ pub fun Main() -> I64 {
 
 ## API Overview / API 概览
 
-- **Codec**: `Decode`, `DecodeFile`, `Encode`, `EncodeWithOptions`, `EncodeFile`, `EncodeOptions` (`Default`, `WithFilter`).
+- **Codec**: `Decode`, `DecodeWithLimit`, `DecodeFile`, `Encode`, `EncodeWithOptions`, `EncodeFile`, `EncodeOptions` (`Default`, `WithFilter`).
 - **Color & Image**: `Color` (`Rgba`, `Rgb`, `Gray`, `GrayAlpha`), `Image` (`NewRGBA`, `NewRGB`, `NewGray`, `NewGrayAlpha`, `NewPalette`, `NewPaletteWithAlpha`, `BytesPerPixel`, `GetPixel`, `SetPixel`, `GetIndex`, `SetIndex`, `ToRGBA`), top-level `NewRGBA`, `NewRGB`, `NewGray`, `NewGrayAlpha`, `NewPalette`, `NewPaletteWithAlpha`.
 - **Constants & Filters**: `COLOR_GRAY`, `COLOR_RGB`, `COLOR_PALETTE`, `COLOR_GRAY_ALPHA`, `COLOR_RGBA`, `FILTER_NONE`, `FILTER_SUB`, `FILTER_UP`, `FILTER_AVERAGE`, `FILTER_PAETH`, `FilterStrategy` (`None`, `Sub`, `Up`, `Average`, `Paeth`, `Auto`), `PaethPredictor`, `FilterScanlines`, `UnfilterScanlines`.
-- **Low-level Helpers**: `Crc32Bytes`, `Adler32`, `Deflate`, `Inflate`, `ZlibCompress`, `ZlibDecompress`.
+- **Low-level Helpers**: `Crc32Bytes`, `Adler32`, `Deflate`, `Inflate`, `InflateWithLimit`, `ZlibCompress`, `ZlibDecompress`, `ZlibDecompressWithLimit`.
 - **Errors**: `PngError`, `PngErrorKind` (`InvalidSignature`, `InvalidFormat`, `InvalidChunk`, `CrcMismatch`, `UnsupportedFeature`, `CorruptZlib`, `CorruptDeflate`, `InvalidFilter`, `OutOfBounds`, `IoError`).
 
 ## Development / 开发与测试
