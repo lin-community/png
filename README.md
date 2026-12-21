@@ -1,8 +1,8 @@
 # png
 
-Pure-Lin PNG image encoder and decoder library for the [Lin](https://github.com/linlang-dev/lin) programming language.
+Pure-Lin PNG image encoder and decoder library for the [Lin](https://github.com/linlang-dev/lin) programming language. RFC 1951 DEFLATE, RFC 1950 zlib, CRC-32, and Adler-32 are shared through the published pure-Lin `lin-community/gzip` 0.2.0 package (no `std.ffi`/`@Extern`/`@Link`; remains `[pure]`).
 
-纯 Lin 实现的 PNG 图像编解码库，支持常见 8 位色彩类型、全部 5 种扫描行滤波器以及零外部依赖的纯 Lin zlib / DEFLATE 编解码。
+纯 Lin 实现的 PNG 图像编解码库，支持常见 8 位色彩类型与全部 5 种扫描行滤波器；RFC 1951 DEFLATE、RFC 1950 zlib、CRC-32 与 Adler-32 委托给已发布的纯 Lin 包 `lin-community/gzip` 0.2.0（无 `std.ffi`/`@Extern`/`@Link`，保持 `[pure]`）。
 
 ## Features / 核心特性
 
@@ -16,7 +16,15 @@ Pure-Lin PNG image encoder and decoder library for the [Lin](https://github.com/
 - **Convenient Pixel Buffer API**: `Image`, `Color`, `NewRGBA`, `NewRGB`, `NewGray`, `NewGrayAlpha`, `NewPalette`, `NewPaletteWithAlpha`, `GetPixel`, `SetPixel`, `GetIndex`, `SetIndex`, `ToRGBA`.
 - **Strict Validation**: Verifies PNG signature, chunk structure, IEEE 802.3 CRC-32 per chunk, RFC 1950 zlib header & Adler-32 checksum (including rejecting trailing bytes after the Adler-32 trailer), scanline filter types, palette bounds, critical/ancillary chunk rules, checked IHDR dimension arithmetic, and high-byte-correct 16-bit tRNS samples.
 - **Decompression Bomb Limits**: `Inflate`, `ZlibDecompress`, and `Decode` default to a 256 MiB output cap; use `InflateWithLimit`, `ZlibDecompressWithLimit`, and `DecodeWithLimit` for custom caps.
-- **Zero External Dependencies**: Self-contained pure-Lin implementation (including RFC 1951 DEFLATE and RFC 1950 zlib).
+- **Shared Pure-Lin Codec Dependency**: zlib/DEFLATE, CRC-32, and Adler-32 delegate to `lin-community/gzip` 0.2.0 via thin wrappers (`Deflate`, `Inflate`, `InflateWithLimit`, `ZlibCompress`, `ZlibDecompress`, `ZlibDecompressWithLimit`, `Crc32Bytes`, `Adler32`), preserving PNG's `PngErrorKind` mapping and decompression limits. No native libraries or FFI.
+
+## Dependencies / 依赖
+
+| Package | Version | Role | Pure-Lin |
+| :--- | :--- | :--- | :--- |
+| `lin-community/gzip` | `0.2.0` | RFC 1951 DEFLATE / RFC 1950 zlib codec, IEEE CRC-32, Adler-32 | Yes (`[pure]`, zero dependencies) |
+
+`png` contains no `std.ffi` / `@Extern` / `@Link` and remains a pure-Lin package; its only dependency `gzip` 0.2.0 is pure-Lin and zero-dependency.
 
 ## Installation / 安装
 

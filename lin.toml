@@ -8,3 +8,4 @@ description_zh = "纯 Lin 实现的 PNG 图像编解码库，支持常见 8 位�
 license = "Apache-2.0"
 
 [dependencies]
+"lin-community/gzip" = "0.2.0"

@@ -584,6 +584,151 @@ fun TestDimensionOverflowAndDecompressionBombLimits(t: ^testing.Test) {
 }
 
 @Test
+fun TestCodecRoundTripsAndExactLimits(t: ^testing.Test) {
+	// Empty streams decompress at limit 0.
+	let emptyDef = Deflate([])
+	match InflateWithLimit(emptyDef, 0) {
+		.Ok(b) => t.Equal(b.Len(), 0)
+		.Err(e) => t.Fail("InflateWithLimit empty failed: " + e.ToString())
+	}
+	let emptyZ = ZlibCompress([])
+	match ZlibDecompressWithLimit(emptyZ, 0) {
+		.Ok(b) => t.Equal(b.Len(), 0)
+		.Err(e) => t.Fail("ZlibDecompressWithLimit empty failed: " + e.ToString())
+	}
+
+	// Payload larger than Adler-32 chunk size covers the shared chunked checksum path.
+	let payload: List[U8] = []
+	var i: I64 = 0
+	for i < 6000 {
+		payload.Push((i * 37 + i / 7 & 0xFF) as U8)
+		i += 1
+	}
+
+	let deflated = Deflate(payload)
+	let inf: List[U8] = match InflateWithLimit(deflated, payload.Len()) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("InflateWithLimit exact failed: " + e.ToString())
+			[]
+		}
+	}
+	t.Equal(true, BytesEqual(payload, inf))
+	match InflateWithLimit(deflated, payload.Len() - 1) {
+		.Ok(_) => t.Fail("expected InflateWithLimit limit-1 rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
+	}
+	match Inflate(deflated) {
+		.Ok(b) => t.Equal(true, BytesEqual(payload, b))
+		.Err(e) => t.Fail("Inflate failed: " + e.ToString())
+	}
+
+	let z = ZlibCompress(payload)
+	let zdec: List[U8] = match ZlibDecompressWithLimit(z, payload.Len()) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("ZlibDecompressWithLimit exact failed: " + e.ToString())
+			[]
+		}
+	}
+	t.Equal(true, BytesEqual(payload, zdec))
+	match ZlibDecompressWithLimit(z, payload.Len() - 1) {
+		.Ok(_) => t.Fail("expected ZlibDecompressWithLimit limit-1 rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
+	}
+	match ZlibDecompress(z) {
+		.Ok(b) => t.Equal(true, BytesEqual(payload, b))
+		.Err(e) => t.Fail("ZlibDecompress failed: " + e.ToString())
+	}
+
+	// Negative limits are rejected as InvalidFormat by the PNG wrapper.
+	match InflateWithLimit(deflated, -1) {
+		.Ok(_) => t.Fail("expected negative inflate limit error")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.InvalidFormat)
+	}
+	match ZlibDecompressWithLimit(z, -1) {
+		.Ok(_) => t.Fail("expected negative zlib limit error")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.InvalidFormat)
+	}
+}
+
+@Test
+fun TestCodecBombAndCorruption(t: ^testing.Test) {
+	let zeros: List[U8] = []
+	var i: I64 = 0
+	for i < 20000 {
+		zeros.Push(0 as U8)
+		i += 1
+	}
+	let deflated = Deflate(zeros)
+	let z = ZlibCompress(zeros)
+	// Confirm the bomb is small compressed and expands to the full payload.
+	t.Equal(true, deflated.Len() < 2000)
+	t.Equal(true, z.Len() < 2000)
+	match InflateWithLimit(deflated, zeros.Len()) {
+		.Ok(b) => t.Equal(b.Len(), 20000)
+		.Err(e) => t.Fail("InflateWithLimit full-length cap failed: " + e.ToString())
+	}
+	match ZlibDecompressWithLimit(z, zeros.Len()) {
+		.Ok(b) => t.Equal(b.Len(), 20000)
+		.Err(e) => t.Fail("ZlibDecompressWithLimit full-length cap failed: " + e.ToString())
+	}
+	// Over-limit bombs must be rejected as CorruptDeflate before full expansion.
+	match InflateWithLimit(deflated, 100) {
+		.Ok(_) => t.Fail("expected deflate bomb rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
+	}
+	match ZlibDecompressWithLimit(z, 100) {
+		.Ok(_) => t.Fail("expected zlib bomb rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
+	}
+
+	// Empty / truncated / reserved raw deflate streams.
+	match InflateWithLimit([], 10) {
+		.Ok(_) => t.Fail("expected empty deflate rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
+	}
+	match InflateWithLimit([0x01 as U8], 10) {
+		.Ok(_) => t.Fail("expected truncated stored block rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
+	}
+	match InflateWithLimit([0x07 as U8], 10) {
+		.Ok(_) => t.Fail("expected reserved BTYPE=3 rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
+	}
+
+	// Truncated zlib header and trailer.
+	match ZlibDecompressWithLimit([0x78 as U8, 0x9C as U8, 0x00 as U8], 10) {
+		.Ok(_) => t.Fail("expected short zlib rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptZlib)
+	}
+	let zShort: List[U8] = []
+	i = 0
+	for i < z.Len() - 2 {
+		zShort.Push(z[i])
+		i += 1
+	}
+	match ZlibDecompressWithLimit(zShort, 100000) {
+		.Ok(_) => t.Fail("expected truncated Adler-32 trailer rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptZlib)
+	}
+
+	// Invalid CM / CINFO / reserved deflate block inside zlib.
+	match ZlibDecompressWithLimit([0x77 as U8, 0x09 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8], 10) {
+		.Ok(_) => t.Fail("expected unsupported CM rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptZlib)
+	}
+	match ZlibDecompressWithLimit([0x88 as U8, 0x1C as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8], 10) {
+		.Ok(_) => t.Fail("expected CINFO>7 rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptZlib)
+	}
+	match ZlibDecompressWithLimit([0x78 as U8, 0x9C as U8, 0x07 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8], 10) {
+		.Ok(_) => t.Fail("expected corrupt deflate inside zlib rejection")
+		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
+	}
+}
+
+@Test
 fun TestTrnsHighByteHandling(t: ^testing.Test) {
 	// Grayscale: tRNS sample is a 16-bit big-endian value; 0x012A must not match 8-bit pixel 42 (0x002A).
 	var gray = NewGray(1, 1)
