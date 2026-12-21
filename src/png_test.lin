@@ -752,3 +752,54 @@ fun TestTrnsHighByteHandling(t: ^testing.Test) {
 	let rgbLow = MustDecode(t, MustEncode(t, rgb, EncodeOptions.Default()))
 	AssertColorEq(t, MustGetPixel(t, rgbLow, 0, 0), 10 as U8, 20 as U8, 30 as U8, 0 as U8)
 }
+
+@Test
+fun TestLargeImageFilterAndEncodeRoundTrip(t: ^testing.Test) {
+	let width: I64 = 128
+	let height: I64 = 96
+	let img = NewRGBA(width, height)
+	var y: I64 = 0
+	for y < height {
+		var x: I64 = 0
+		for x < width {
+			let off = (y * width + x) * 4
+			img.pixels.Set(off, (x * 37 + y * 73 + x * y * 11 & 0xFF) as U8)
+			img.pixels.Set(off + 1, (255 - x * 29 + y * 19 & 0xFF) as U8)
+			img.pixels.Set(off + 2, (x * x * 13 + y * 41 & 0xFF) as U8)
+			img.pixels.Set(off + 3, if (x + y) % 3 == 0 {
+				0 as U8
+			} else if (x + y) % 3 == 1 {
+				128 as U8
+			} else {
+				255 as U8
+			})
+			x += 1
+		}
+		y += 1
+	}
+
+	let rowStride = width * 4 + 1
+	let expectedFilteredLen = height * rowStride
+	let strategies: List[FilterStrategy] = [FilterStrategy.None, FilterStrategy.Sub, FilterStrategy.Up, FilterStrategy.Average, FilterStrategy.Paeth, FilterStrategy.Auto]
+	var si: I64 = 0
+	for si < strategies.Len() {
+		let filtered = FilterScanlines(img.pixels, width, height, 4, strategies[si])
+		t.Equal(filtered.Len(), expectedFilteredLen)
+		var row: I64 = 0
+		for row < height {
+			t.Equal(filtered[row * rowStride] <= FILTER_PAETH, true)
+			row += 1
+		}
+		match UnfilterScanlines(filtered, width, height, 4) {
+			.Ok(pixels) => t.Equal(true, BytesEqual(pixels, img.pixels))
+			.Err(e) => t.Fail("UnfilterScanlines failed: " + e.ToString())
+		}
+		si += 1
+	}
+
+	let encoded = MustEncode(t, img, EncodeOptions.Default())
+	let decoded = MustDecode(t, encoded)
+	t.Equal(decoded.width, width)
+	t.Equal(decoded.height, height)
+	t.Equal(true, BytesEqual(decoded.pixels, img.pixels))
+}

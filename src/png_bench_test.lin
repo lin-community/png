@@ -1,0 +1,73 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun BenchImage(width: I64, height: I64) -> Image {
+	let img = NewRGBA(width, height)
+	var y: I64 = 0
+	for y < height {
+		var x: I64 = 0
+		for x < width {
+			let off = (y * width + x) * 4
+			img.pixels.Set(off, (x * 37 + y * 73 & 0xFF) as U8)
+			img.pixels.Set(off + 1, (255 - x * 29 + y * 19 & 0xFF) as U8)
+			img.pixels.Set(off + 2, (x * x * 13 + y * 41 & 0xFF) as U8)
+			img.pixels.Set(off + 3, if (x + y) % 3 == 0 { 0 as U8 } else { 255 as U8 })
+			x += 1
+		}
+		y += 1
+	}
+	img
+}
+
+@Bench
+fun BenchFilterScanlinesAuto_256x128(b: ^testing.Bench) {
+	let img = BenchImage(256, 128)
+	let rawLen = img.pixels.Len()
+	b.SetBytes(rawLen)
+	b.Iter(() => {
+		let out = FilterScanlines(img.pixels, img.width, img.height, 4, FilterStrategy.Auto)
+		b.Keep(out.Len())
+	})
+}
+
+@Bench
+fun BenchUnfilterScanlines_256x128(b: ^testing.Bench) {
+	let img = BenchImage(256, 128)
+	let filtered = FilterScanlines(img.pixels, img.width, img.height, 4, FilterStrategy.Auto)
+	b.SetBytes(img.pixels.Len())
+	b.Iter(() => {
+		match UnfilterScanlines(filtered, img.width, img.height, 4) {
+			.Ok(out) => b.Keep(out.Len())
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchEncodeAuto_128x128(b: ^testing.Bench) {
+	let img = BenchImage(128, 128)
+	b.SetBytes(img.pixels.Len())
+	b.Iter(() => {
+		match EncodeWithOptions(img, EncodeOptions.Default()) {
+			.Ok(out) => b.Keep(out.Len())
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchDecode_128x128(b: ^testing.Bench) {
+	let img = BenchImage(128, 128)
+	let encoded: List[U8] = match EncodeWithOptions(img, EncodeOptions.Default()) {
+		.Ok(out) => out
+		.Err(_) => []
+	}
+	b.SetBytes(encoded.Len())
+	b.Iter(() => {
+		match Decode(encoded) {
+			.Ok(decoded) => b.Keep(decoded.pixels.Len())
+			.Err(_) => {}
+		}
+	})
+}

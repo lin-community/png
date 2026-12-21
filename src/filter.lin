@@ -45,8 +45,8 @@ pub fun PaethPredictor(a: I64, b: I64, c: I64) -> I64 {
 	c
 }
 
-fun FilterRow(pixels: List[U8], rowOff: I64, prevOff: I64, rowBytes: I64, bpp: I64, filterType: U8) -> List[U8] {
-	let out: List[U8] = []
+fun FilterRowInto(pixels: List[U8], rowOff: I64, prevOff: I64, rowBytes: I64, bpp: I64, filterType: U8, out: List[U8]) {
+	out.Clear()
 	var i: I64 = 0
 	for i < rowBytes {
 		let x = pixels[rowOff + i] as I64
@@ -67,7 +67,6 @@ fun FilterRow(pixels: List[U8], rowOff: I64, prevOff: I64, rowBytes: I64, bpp: I
 		out.Push(v as U8)
 		i += 1
 	}
-	out
 }
 
 fun ScoreFilteredRow(row: List[U8]) -> I64 {
@@ -89,48 +88,61 @@ fun ScoreFilteredRow(row: List[U8]) -> I64 {
 /// Applies PNG scanline filtering to raw `pixels` according to `strategy`.
 pub fun FilterScanlines(pixels: List[U8], width: I64, height: I64, bpp: I64, strategy: FilterStrategy) -> List[U8] {
 	let rowBytes = width * bpp
-	let out: List[U8] = []
+	var outCap: I64 = 0
+	let rowCap = if rowBytes > 0 { rowBytes } else { 0 }
+	if width > 0 && height > 0 && bpp > 0 && width <= 0x7FFFFFFF / bpp {
+		let stride = rowBytes + 1
+		if height <= 0x7FFFFFFFFFFFFFFF / stride {
+			outCap = height * stride
+		}
+	}
+	let out: List[U8] = List[U8].WithCapacity(outCap)
+	// Reuse two row scratch buffers across all rows and filter candidates.
+	var bestRow: List[U8] = List[U8].WithCapacity(rowCap)
+	var candidate: List[U8] = List[U8].WithCapacity(rowCap)
+	let candidates: Slice[U8] = [FILTER_NONE, FILTER_SUB, FILTER_UP, FILTER_AVERAGE, FILTER_PAETH]
 	var y: I64 = 0
 	for y < height {
 		let rowOff = y * rowBytes
 		let prevOff = if y > 0 { (y - 1) * rowBytes } else { -1 }
 
 		var chosenType: U8 = FILTER_NONE
-		var chosenRow: List[U8] = []
 
 		match strategy {
 			.None => {
 				chosenType = FILTER_NONE
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_NONE)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_NONE, bestRow)
 			}
 			.Sub => {
 				chosenType = FILTER_SUB
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_SUB)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_SUB, bestRow)
 			}
 			.Up => {
 				chosenType = FILTER_UP
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_UP)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_UP, bestRow)
 			}
 			.Average => {
 				chosenType = FILTER_AVERAGE
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_AVERAGE)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_AVERAGE, bestRow)
 			}
 			.Paeth => {
 				chosenType = FILTER_PAETH
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_PAETH)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_PAETH, bestRow)
 			}
 			.Auto => {
-				let candidates: List[U8] = [FILTER_NONE, FILTER_SUB, FILTER_UP, FILTER_AVERAGE, FILTER_PAETH]
 				var bestScore: I64 = -1
 				var ci: I64 = 0
 				for ci < candidates.Len() {
 					let ft = candidates[ci]
-					let cand = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, ft)
-					let sc = ScoreFilteredRow(cand)
+					FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, ft, candidate)
+					let sc = ScoreFilteredRow(candidate)
 					if bestScore < 0 || sc < bestScore {
 						bestScore = sc
 						chosenType = ft
-						chosenRow = cand
+						// Swap handles so the winning row is kept without copying.
+						let tmp = bestRow
+						bestRow = candidate
+						candidate = tmp
 					}
 					ci += 1
 				}
@@ -138,10 +150,8 @@ pub fun FilterScanlines(pixels: List[U8], width: I64, height: I64, bpp: I64, str
 		}
 
 		out.Push(chosenType)
-		var i: I64 = 0
-		for i < rowBytes {
-			out.Push(chosenRow[i])
-			i += 1
+		if rowBytes > 0 {
+			out.AppendSlice(bestRow[0..rowBytes])
 		}
 		y += 1
 	}
@@ -166,7 +176,7 @@ pub fun UnfilterScanlines(raw: List[U8], width: I64, height: I64, bpp: I64) -> L
 		return .Err(PngError.New(.InvalidFormat, "png: decompressed scanline length mismatch"))
 	}
 
-	let out: List[U8] = []
+	let out: List[U8] = List[U8].WithCapacity(expectedLen - height)
 	var y: I64 = 0
 	for y < height {
 		let srcRowStart = y * rowStride

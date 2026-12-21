@@ -98,7 +98,8 @@ pub struct Image {
 }
 
 fun MakeZeroBytes(n: I64) -> List[U8] {
-	let out: List[U8] = []
+	if n <= 0 { return [] }
+	let out: List[U8] = List[U8].WithCapacity(n)
 	var i: I64 = 0
 	for i < n {
 		out.Push(0 as U8)
@@ -495,15 +496,32 @@ fun WriteU32BE(out: List[U8], v: U32) {
 }
 
 fun WriteChunk(out: List[U8], chunkType: U32, payload: List[U8]) {
-	WriteU32BE(out, payload.Len() as U32)
+	let payloadLen = payload.Len()
+	out.Reserve(12 + payloadLen)
+	WriteU32BE(out, payloadLen as U32)
 	let typeStart = out.Len()
 	WriteU32BE(out, chunkType)
-	var i: I64 = 0
-	for i < payload.Len() {
-		out.Push(payload[i])
-		i += 1
+	if payloadLen > 0 {
+		out.AppendSlice(payload[0..payloadLen])
 	}
-	let crc = Crc32Slice(out, typeStart, 4 + payload.Len())
+	let crc = Crc32Slice(out, typeStart, 4 + payloadLen)
+	WriteU32BE(out, crc)
+}
+
+fun WriteIhdrChunk(out: List[U8], width: I64, height: I64, colorType: U8) {
+	let payloadLen: I64 = 13
+	out.Reserve(12 + payloadLen)
+	WriteU32BE(out, payloadLen as U32)
+	let typeStart = out.Len()
+	WriteU32BE(out, CHUNK_IHDR)
+	WriteU32BE(out, width as U32)
+	WriteU32BE(out, height as U32)
+	out.Push(8 as U8)
+	out.Push(colorType)
+	out.Push(0 as U8)
+	out.Push(0 as U8)
+	out.Push(0 as U8)
+	let crc = Crc32Slice(out, typeStart, 4 + payloadLen)
 	WriteU32BE(out, crc)
 }
 
@@ -513,12 +531,8 @@ fun HasValidSignature(data: List[U8]) -> Bool {
 }
 
 fun StringToBytes(s: String) -> List[U8] {
-	let out: List[U8] = []
-	var i: I64 = 0
-	for i < s.Len() {
-		out.Push(s.ByteAt(i))
-		i += 1
-	}
+	let out: List[U8] = List[U8].WithCapacity(s.Len())
+	out.AppendSlice(s.Bytes())
 	out
 }
 
@@ -630,11 +644,8 @@ pub fun DecodeWithLimit(data: List[U8], maxDecompressedBytes: I64) -> Image ! Pn
 			if chunkLen == 0 || chunkLen % 3 != 0 || chunkLen > 768 {
 				return .Err(PngError.New(.InvalidChunk, "png: invalid PLTE chunk length"))
 			}
-			var i: I64 = 0
-			for i < chunkLen {
-				palette.Push(data[dataStart + i])
-				i += 1
-			}
+			palette.Reserve(chunkLen)
+			palette.AppendSlice(data[dataStart..dataStart + chunkLen])
 			seenPlte = true
 		} else if chunkType == CHUNK_TRNS {
 			if seenTrns {
@@ -658,22 +669,16 @@ pub fun DecodeWithLimit(data: List[U8], maxDecompressedBytes: I64) -> Image ! Pn
 			} else if colorType == COLOR_RGB && chunkLen != 6 {
 				return .Err(PngError.New(.InvalidChunk, "png: invalid tRNS length for RGB PNG"))
 			}
-			var i: I64 = 0
-			for i < chunkLen {
-				trns.Push(data[dataStart + i])
-				i += 1
-			}
+			trns.Reserve(chunkLen)
+			trns.AppendSlice(data[dataStart..dataStart + chunkLen])
 			seenTrns = true
 		} else if chunkType == CHUNK_IDAT {
 			if idatFinished {
 				return .Err(PngError.New(.InvalidChunk, "png: IDAT chunks must be consecutive"))
 			}
 			seenIdat = true
-			var i: I64 = 0
-			for i < chunkLen {
-				idatBuf.Push(data[dataStart + i])
-				i += 1
-			}
+			idatBuf.Reserve(chunkLen)
+			idatBuf.AppendSlice(data[dataStart..dataStart + chunkLen])
 		} else if chunkType == CHUNK_IEND {
 			if chunkLen != 0 {
 				return .Err(PngError.New(.InvalidChunk, "png: IEND chunk must be empty"))
@@ -786,36 +791,49 @@ pub fun EncodeWithOptions(img: Image, opts: EncodeOptions) -> List[U8] ! PngErro
 		}
 	}
 
-	let out: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8]
+	// Filter and compress before allocating the final output at exact size.
+	let filtered = FilterScanlines(img.pixels, img.width, img.height, bpp, opts.filter)
+	let compressed = ZlibCompress(filtered)
+
+	// Signature + IHDR(12+13) + IDAT(12+compressed) + IEND(12) + optional PLTE/tRNS.
+	var outCap: I64 = 8 + 12 + 13 + 12 + compressed.Len() + 12
+	let writeTrns = if img.colorType == COLOR_PALETTE {
+		img.trns.Len() > 0
+	} else if img.colorType == COLOR_GRAY {
+		img.trns.Len() == 2
+	} else if img.colorType == COLOR_RGB {
+		img.trns.Len() == 6
+	} else {
+		false
+	}
+	if img.colorType == COLOR_PALETTE {
+		outCap += 12 + img.palette.Len()
+	}
+	if writeTrns {
+		outCap += 12 + img.trns.Len()
+	}
+	let out: List[U8] = List[U8].WithCapacity(outCap)
+	out.Push(0x89 as U8)
+	out.Push(0x50 as U8)
+	out.Push(0x4E as U8)
+	out.Push(0x47 as U8)
+	out.Push(0x0D as U8)
+	out.Push(0x0A as U8)
+	out.Push(0x1A as U8)
+	out.Push(0x0A as U8)
 
 	// IHDR
-	let ihdr: List[U8] = []
-	WriteU32BE(ihdr, img.width as U32)
-	WriteU32BE(ihdr, img.height as U32)
-	ihdr.Push(8 as U8)
-	ihdr.Push(img.colorType)
-	ihdr.Push(0 as U8)
-	ihdr.Push(0 as U8)
-	ihdr.Push(0 as U8)
-	WriteChunk(out, CHUNK_IHDR, ihdr)
+	WriteIhdrChunk(out, img.width, img.height, img.colorType)
 
 	// PLTE & optional tRNS
 	if img.colorType == COLOR_PALETTE {
 		WriteChunk(out, CHUNK_PLTE, img.palette)
-		if img.trns.Len() > 0 {
-			WriteChunk(out, CHUNK_TRNS, img.trns)
-		}
-	} else if img.trns.Len() > 0 {
-		if img.colorType == COLOR_GRAY && img.trns.Len() == 2 {
-			WriteChunk(out, CHUNK_TRNS, img.trns)
-		} else if img.colorType == COLOR_RGB && img.trns.Len() == 6 {
-			WriteChunk(out, CHUNK_TRNS, img.trns)
-		}
+	}
+	if writeTrns {
+		WriteChunk(out, CHUNK_TRNS, img.trns)
 	}
 
 	// IDAT
-	let filtered = FilterScanlines(img.pixels, img.width, img.height, bpp, opts.filter)
-	let compressed = ZlibCompress(filtered)
 	WriteChunk(out, CHUNK_IDAT, compressed)
 
 	// IEND
