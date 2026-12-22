@@ -1,6 +1,8 @@
-//! Thin PNG wrappers delegating RFC 1951 DEFLATE, RFC 1950 zlib, CRC-32, and Adler-32 to `lin-community/gzip`.
+//! Thin PNG wrappers for RFC 1951 DEFLATE, RFC 1950 zlib, and Adler-32 via `lin-community/gzip`,
+//! with zero-allocation chunk CRC-32 via `std.hash.Crc32(Slice[U8])`.
 
 import gzip
+import std.hash
 
 /// Default cap (256 MiB) on inflated / decompressed output bytes.
 pub const DEFAULT_MAX_OUTPUT_BYTES: I64 = 256 * 1024 * 1024
@@ -38,14 +40,18 @@ fun MapZlibError(msg: String) -> PngError {
 	PngError.New(.CorruptDeflate, PngMessage(msg))
 }
 
-/// Computes the IEEE 802.3 CRC-32 checksum of `data`.
+/// Computes the IEEE 802.3 CRC-32 checksum of `data` via the zero-allocation `std.hash.Crc32` kernel.
 pub fun Crc32Bytes(data: List[U8]) -> U32 {
-	gzip.Crc32Bytes(data)
+	hash.Crc32(data.AsSlice())
 }
 
-/// Computes the IEEE 802.3 CRC-32 checksum over a slice `data[start..start+len]`.
+/// Computes the IEEE 802.3 CRC-32 checksum over the slice `data[start..start+len]` without copying.
 fun Crc32Slice(data: List[U8], start: I64, len: I64) -> U32 {
-	gzip.Crc32Range(data, start, start + len)
+	if len <= 0 || start < 0 { return 0 as U32 }
+	let n = data.Len()
+	if start >= n { return 0 as U32 }
+	let end = if start > n - len { n } else { start + len }
+	hash.Crc32(data.AsSlice()[start..end])
 }
 
 /// Computes the RFC 1950 Adler-32 checksum of `data`.

@@ -45,8 +45,8 @@ fun BenchUnfilterScanlines_256x128(b: ^testing.Bench) {
 }
 
 @Bench
-fun BenchEncodeAuto_128x128(b: ^testing.Bench) {
-	let img = BenchImage(128, 128)
+fun BenchEncodeAuto_256x256(b: ^testing.Bench) {
+	let img = BenchImage(256, 256)
 	b.SetBytes(img.pixels.Len())
 	b.Iter(() => {
 		match EncodeWithOptions(img, EncodeOptions.Default()) {
@@ -57,8 +57,8 @@ fun BenchEncodeAuto_128x128(b: ^testing.Bench) {
 }
 
 @Bench
-fun BenchDecode_128x128(b: ^testing.Bench) {
-	let img = BenchImage(128, 128)
+fun BenchDecode_256x256(b: ^testing.Bench) {
+	let img = BenchImage(256, 256)
 	let encoded: List[U8] = match EncodeWithOptions(img, EncodeOptions.Default()) {
 		.Ok(out) => out
 		.Err(_) => []

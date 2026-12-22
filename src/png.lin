@@ -4,6 +4,7 @@
 //! PLTE and optional tRNS (3), Grayscale+Alpha (4), and RGBA (6), along with all
 //! 5 PNG scanline filters (None, Sub, Up, Average, Paeth).
 
+import core.bits
 import std.fs
 
 /// PNG color type 0: 8-bit Grayscale.
@@ -480,19 +481,19 @@ pub fun NewPaletteWithAlpha(width: I64, height: I64, palette: List[U8], trns: Li
 	Image.NewPaletteWithAlpha(width, height, palette, trns)
 }
 
-fun ReadU32BE(data: List[U8], off: I64) -> U32 {
-	let b0 = data[off] as U32
-	let b1 = data[off + 1] as U32
-	let b2 = data[off + 2] as U32
-	let b3 = data[off + 3] as U32
-	b0 << 24 | b1 << 16 | b2 << 8 | b3
+fun ReadU32BE(data: List[U8], off: I64) -> U32 ! PngError {
+	match bits.ReadU32BE(data.AsSlice(), off) {
+		.Some(v) => .Ok(v)
+		.None => .Err(PngError.New(.InvalidChunk, "png: truncated 32-bit big-endian field"))
+	}
 }
 
 fun WriteU32BE(out: List[U8], v: U32) {
-	out.Push((v >> 24 & 0xFF as U32) as U8)
-	out.Push((v >> 16 & 0xFF as U32) as U8)
-	out.Push((v >> 8 & 0xFF as U32) as U8)
-	out.Push((v & 0xFF as U32) as U8)
+	var tmp: Array[U8, 4] = Array.Zero()
+	unsafe {
+		bits.WriteU32BE(tmp.AsPtr(), 0, v)
+	}
+	out.AppendSlice(tmp.AsSlice())
 }
 
 fun WriteChunk(out: List[U8], chunkType: U32, payload: List[U8]) {
@@ -528,12 +529,6 @@ fun WriteIhdrChunk(out: List[U8], width: I64, height: I64, colorType: U8) {
 fun HasValidSignature(data: List[U8]) -> Bool {
 	if data.Len() < 8 { return false }
 	data[0] == 0x89 as U8 && data[1] == 0x50 as U8 && data[2] == 0x4E as U8 && data[3] == 0x47 as U8 && data[4] == 0x0D as U8 && data[5] == 0x0A as U8 && data[6] == 0x1A as U8 && data[7] == 0x0A as U8
-}
-
-fun StringToBytes(s: String) -> List[U8] {
-	let out: List[U8] = List[U8].WithCapacity(s.Len())
-	out.AppendSlice(s.Bytes())
-	out
 }
 
 /// Decodes a PNG byte buffer into an `Image` with the default 256 MiB decompressed-size limit.
@@ -572,19 +567,19 @@ pub fun DecodeWithLimit(data: List[U8], maxDecompressedBytes: I64) -> Image ! Pn
 		if pos + 12 > data.Len() {
 			return .Err(PngError.New(.InvalidChunk, "png: truncated chunk header"))
 		}
-		let chunkLenU32 = ReadU32BE(data, pos)
+		let chunkLenU32 = try ReadU32BE(data, pos)
 		if chunkLenU32 > 0x7FFFFFFF as U32 {
 			return .Err(PngError.New(.InvalidChunk, "png: chunk length exceeds 2^31-1"))
 		}
 		let chunkLen = chunkLenU32 as I64
-		let chunkType = ReadU32BE(data, pos + 4)
+		let chunkType = try ReadU32BE(data, pos + 4)
 		let dataStart = pos + 8
 		let crcPos = dataStart + chunkLen
 		if crcPos + 4 > data.Len() {
 			return .Err(PngError.New(.InvalidChunk, "png: truncated chunk payload or CRC"))
 		}
 
-		let expectedCrc = ReadU32BE(data, crcPos)
+		let expectedCrc = try ReadU32BE(data, crcPos)
 		let actualCrc = Crc32Slice(data, pos + 4, 4 + chunkLen)
 		if actualCrc != expectedCrc {
 			return .Err(PngError.New(.CrcMismatch, "png: chunk CRC-32 mismatch"))
@@ -597,8 +592,8 @@ pub fun DecodeWithLimit(data: List[U8], maxDecompressedBytes: I64) -> Image ! Pn
 			if chunkLen != 13 {
 				return .Err(PngError.New(.InvalidChunk, "png: IHDR chunk must be 13 bytes"))
 			}
-			width = ReadU32BE(data, dataStart) as I64
-			height = ReadU32BE(data, dataStart + 4) as I64
+			width = try ReadU32BE(data, dataStart) as I64
+			height = try ReadU32BE(data, dataStart + 4) as I64
 			bitDepth = data[dataStart + 8]
 			colorType = data[dataStart + 9]
 			let compMethod = data[dataStart + 10]
@@ -742,11 +737,11 @@ pub fun DecodeWithLimit(data: List[U8], maxDecompressedBytes: I64) -> Image ! Pn
 
 /// Reads a PNG file from disk and decodes it into an `Image`.
 pub fun DecodeFile(filePath: String) -> Image ! PngError {
-	let raw = match fs.ReadText(filePath) {
-		.Ok(s) => s
+	let raw = match fs.ReadBytes(filePath) {
+		.Ok(bytes) => bytes
 		.Err(e) => return .Err(PngError.New(.IoError, "png: failed to read file: " + e.ToString()))
 	}
-	Decode(StringToBytes(raw))
+	Decode(raw)
 }
 
 /// Encodes `img` into a PNG byte buffer using default options (`FilterStrategy.Auto`).
@@ -845,7 +840,7 @@ pub fun EncodeWithOptions(img: Image, opts: EncodeOptions) -> List[U8] ! PngErro
 /// Encodes `img` and writes the resulting PNG file to `filePath`.
 pub fun EncodeFile(img: Image, filePath: String) -> Unit ! PngError {
 	let bytes = try Encode(img)
-	match fs.WriteBytes(filePath, bytes) {
+	match fs.WriteBytes(filePath, bytes.AsSlice()) {
 		.Ok(_) => .Ok(.())
 		.Err(e) => .Err(PngError.New(.IoError, "png: failed to write file: " + e.ToString()))
 	}
