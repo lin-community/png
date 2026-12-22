@@ -534,7 +534,7 @@ fun DeflateStored(data: List[U8]) -> List[U8] {
 			chunk = 65535
 		}
 		let isFinal = pos + chunk >= n
-		out.Push(if isFinal { 1 } else { 0 } as U8)
+		out.Push((if isFinal { 1 } else { 0 }) as U8)
 		out.Push((chunk & 0xFF) as U8)
 		out.Push((chunk >> 8 & 0xFF) as U8)
 		let nlen = chunk ^ 0xFFFF
@@ -710,7 +710,6 @@ pub fun ZlibDecompress(data: List[U8]) -> List[U8] ! PngError {
 	reader.AlignByte()
 
 	let expectedAdler = match reader.ReadAlignedU32BE() {
-
 		.Ok(v) => v
 		.Err(_) => return .Err(PngError.New(.CorruptZlib, "png: missing zlib Adler-32 trailer"))
 	}

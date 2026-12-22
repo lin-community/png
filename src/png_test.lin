@@ -89,8 +89,10 @@ fun TestCrc32AndAdler32Vectors(t: ^testing.Test) {
 	t.Equal(Crc32Bytes([]), 0x00000000 as U32)
 	t.Equal(Crc32Bytes(StringToBytes("123456789")), 0xCBF43926 as U32)
 	// Cross-check against std.hash.Crc32
-	t.Equal(Crc32Bytes(StringToBytes("IHDR")), hash.Crc32("IHDR"))
-	t.Equal(Crc32Bytes(StringToBytes("IEND")), hash.Crc32("IEND"))
+	let ihdr = StringToBytes("IHDR")
+	let iend = StringToBytes("IEND")
+	t.Equal(Crc32Bytes(ihdr), hash.Crc32(ihdr[0..ihdr.Len()]))
+	t.Equal(Crc32Bytes(iend), hash.Crc32(iend[0..iend.Len()]))
 	t.Equal(Adler32([]), 0x00000001 as U32)
 	t.Equal(Adler32(StringToBytes("Wikipedia")), 0x11E60398 as U32)
 }
@@ -330,7 +332,6 @@ fun TestToRGBAAndPixelBufferBounds(t: ^testing.Test) {
 	AssertOkUnit(t, p.SetIndex(1, 0, 1 as U8))
 
 	let rgba = match p.ToRGBA() {
-
 		.Ok(img) => img
 		.Err(e) => {
 			t.Fail("ToRGBA failed: " + e.ToString())

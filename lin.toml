@@ -1,6 +1,7 @@
 [package]
 name = "png"
-version = "0.1.0"
+version = "0.1.1"
+lin = ">=0.20.0"
 entry = "src"
 description = "Pure-Lin PNG image encoder and decoder supporting 8-bit color types and all 5 filters."
 description_zh = "纯 Lin 实现的 PNG 图像编解码库，支持常见 8 位色彩类型与全部 5 种扫描行滤波器。"

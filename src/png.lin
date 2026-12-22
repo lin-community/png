@@ -726,7 +726,7 @@ pub fun EncodeWithOptions(img: Image, opts: EncodeOptions) -> List[U8] ! PngErro
 /// Encodes `img` and writes the resulting PNG file to `filePath`.
 pub fun EncodeFile(img: Image, filePath: String) -> Unit ! PngError {
 	let bytes = try Encode(img)
-	match fs.WriteBytes(filePath, bytes) {
+	match fs.WriteBytes(filePath, bytes[0..bytes.Len()]) {
 		.Ok(_) => .Ok(.())
 		.Err(e) => .Err(PngError.New(.IoError, "png: failed to write file: " + e.ToString()))
 	}
