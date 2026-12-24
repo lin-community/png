@@ -5,6 +5,7 @@
 //! 5 PNG scanline filters (None, Sub, Up, Average, Paeth).
 
 import core.bits
+import core.mem
 import std.fs
 
 /// PNG color type 0: 8-bit Grayscale.
@@ -101,10 +102,9 @@ pub struct Image {
 fun MakeZeroBytes(n: I64) -> List[U8] {
 	if n <= 0 { return [] }
 	let out: List[U8] = List[U8].WithCapacity(n)
-	var i: I64 = 0
-	for i < n {
-		out.Push(0 as U8)
-		i += 1
+	unsafe out.SetLen(n)
+	fixed (out) {
+		unsafe mem.Zero(out.AsPtr(), n)
 	}
 	out
 }
