@@ -1,0 +1,102 @@
+//! Thin PNG wrappers for RFC 1951 DEFLATE, RFC 1950 zlib, and Adler-32 via `lin-community/gzip`,
+//! with zero-allocation chunk CRC-32 via `std.hash.Crc32(Slice[U8])`.
+
+import gzip
+import std.hash
+
+/// Default cap (256 MiB) on inflated / decompressed output bytes.
+pub const DEFAULT_MAX_OUTPUT_BYTES: I64 = 256 * 1024 * 1024
+
+const GZIP_OVER_LIMIT: String = "gzip: decompressed output exceeds configured limit"
+
+fun PngMessage(msg: String) -> String {
+	if msg.StartsWith("gzip:") { return "png:" + msg.Slice(5, msg.Len()) }
+	msg
+}
+
+fun MapDeflateError(msg: String) -> PngError {
+	if msg == GZIP_OVER_LIMIT {
+		return PngError.New(.CorruptDeflate, "png: deflate output exceeds configured limit")
+	}
+	if msg == "gzip: decompression output limit cannot be negative" {
+		return PngError.New(.InvalidFormat, PngMessage(msg))
+	}
+	PngError.New(.CorruptDeflate, PngMessage(msg))
+}
+
+fun MapZlibError(msg: String) -> PngError {
+	if msg == GZIP_OVER_LIMIT {
+		return PngError.New(.CorruptDeflate, "png: deflate output exceeds configured limit")
+	}
+	if msg == "gzip: decompression output limit cannot be negative" {
+		return PngError.New(.InvalidFormat, PngMessage(msg))
+	}
+	if msg.Contains("zlib preset dictionary") {
+		return PngError.New(.UnsupportedFeature, PngMessage(msg))
+	}
+	if msg.Contains("zlib stream too short") || msg.Contains("invalid zlib header checksum") || msg.Contains("unsupported zlib compression method") || msg.Contains("invalid zlib window size") || msg.Contains("zlib Adler-32 checksum mismatch") || msg.Contains("truncated zlib Adler-32 trailer") || msg.Contains("unexpected trailing bytes after zlib stream") {
+		return PngError.New(.CorruptZlib, PngMessage(msg))
+	}
+	PngError.New(.CorruptDeflate, PngMessage(msg))
+}
+
+/// Computes the IEEE 802.3 CRC-32 checksum of `data` via the zero-allocation `std.hash.Crc32` kernel.
+pub fun Crc32Bytes(data: List[U8]) -> U32 {
+	hash.Crc32(data.AsSlice())
+}
+
+/// Computes the IEEE 802.3 CRC-32 checksum over the slice `data[start..start+len]` without copying.
+fun Crc32Slice(data: List[U8], start: I64, len: I64) -> U32 {
+	if len <= 0 || start < 0 { return 0 as U32 }
+	let n = data.Len()
+	if start >= n { return 0 as U32 }
+	let end = if start > n - len { n } else { start + len }
+	hash.Crc32(data.AsSlice()[start..end])
+}
+
+/// Computes the RFC 1950 Adler-32 checksum of `data`.
+pub fun Adler32(data: List[U8]) -> U32 {
+	gzip.Adler32(data)
+}
+
+/// Compresses `data` into a raw RFC 1951 DEFLATE byte stream.
+pub fun Deflate(data: List[U8]) -> List[U8] {
+	gzip.DeflateCompress(data)
+}
+
+/// Decompresses a raw RFC 1951 DEFLATE byte stream with a caller-specified output byte limit.
+pub fun InflateWithLimit(data: List[U8], maxOutput: I64) -> List[U8] ! PngError {
+	if maxOutput < 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: inflate output limit cannot be negative"))
+	}
+	match gzip.DeflateDecompressWithLimit(data, maxOutput) {
+		.Ok(out) => .Ok(out)
+		.Err(msg) => .Err(MapDeflateError(msg))
+	}
+}
+
+/// Decompresses a raw RFC 1951 DEFLATE byte stream with the default output limit.
+pub fun Inflate(data: List[U8]) -> List[U8] ! PngError {
+	InflateWithLimit(data, DEFAULT_MAX_OUTPUT_BYTES)
+}
+
+/// Compresses `data` into an RFC 1950 zlib stream (2-byte header + DEFLATE + 4-byte Adler-32).
+pub fun ZlibCompress(data: List[U8]) -> List[U8] {
+	gzip.ZlibCompress(data)
+}
+
+/// Decompresses an RFC 1950 zlib stream with a caller-specified output byte limit.
+pub fun ZlibDecompressWithLimit(data: List[U8], maxOutput: I64) -> List[U8] ! PngError {
+	if maxOutput < 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: zlib output limit cannot be negative"))
+	}
+	match gzip.ZlibDecompressWithLimit(data, maxOutput) {
+		.Ok(out) => .Ok(out)
+		.Err(msg) => .Err(MapZlibError(msg))
+	}
+}
+
+/// Decompresses an RFC 1950 zlib stream and verifies its header and Adler-32 checksum.
+pub fun ZlibDecompress(data: List[U8]) -> List[U8] ! PngError {
+	ZlibDecompressWithLimit(data, DEFAULT_MAX_OUTPUT_BYTES)
+}

@@ -1,5 +1,8 @@
 //! PNG scanline filtering and unfiltering (None, Sub, Up, Average, Paeth).
 
+import core.mem
+import core.simd
+
 /// PNG filter type 0: None.
 pub const FILTER_NONE: U8 = 0 as U8
 
@@ -15,6 +18,8 @@ pub const FILTER_AVERAGE: U8 = 3 as U8
 /// PNG filter type 4: Paeth.
 pub const FILTER_PAETH: U8 = 4 as U8
 
+const FILTER_CANDIDATES: Slice[U8] = [FILTER_NONE, FILTER_SUB, FILTER_UP, FILTER_AVERAGE, FILTER_PAETH]
+
 /// Scanline filter selection strategy used during PNG encoding.
 pub enum FilterStrategy {
 	None
@@ -26,6 +31,8 @@ pub enum FilterStrategy {
 }
 
 /// Computes the PNG Paeth predictor from left (`a`), up (`b`), and upper-left (`c`) bytes.
+@Inline
+@NoGC
 pub fun PaethPredictor(a: I64, b: I64, c: I64) -> I64 {
 	let p = a + b - c
 	var pa = p - a
@@ -45,43 +52,145 @@ pub fun PaethPredictor(a: I64, b: I64, c: I64) -> I64 {
 	c
 }
 
-fun FilterRow(pixels: List[U8], rowOff: I64, prevOff: I64, rowBytes: I64, bpp: I64, filterType: U8) -> List[U8] {
-	let out: List[U8] = []
-	var i: I64 = 0
-	for i < rowBytes {
-		let x = pixels[rowOff + i] as I64
-		let a = if i >= bpp { pixels[rowOff + i - bpp] as I64 } else { 0 }
-		let b = if prevOff >= 0 { pixels[prevOff + i] as I64 } else { 0 }
-		let c = if prevOff >= 0 && i >= bpp { pixels[prevOff + i - bpp] as I64 } else { 0 }
-
-		var v: I64 = x
-		if filterType == FILTER_SUB {
-			v = x - a & 0xFF
+@NoGC
+unsafe fun FilterRowPtr(row: *U8, prev: *U8, hasPrev: Bool, rowBytes: I64, bpp: I64, filterType: U8, out: *U8) {
+	unsafe {
+		let first = if bpp < rowBytes { bpp } else { rowBytes }
+		if filterType == FILTER_NONE {
+			mem.Copy(out, row, rowBytes)
+		} else if filterType == FILTER_SUB {
+			var i: I64 = 0
+			for i < first {
+				out[i] = row[i]
+				i += 1
+			}
+			for i + 16 <= rowBytes {
+				let diff = simd.U8x16.Load(row + i) - simd.U8x16.Load(row + i - bpp)
+				diff.Store(out + i)
+				i += 16
+			}
+			for i < rowBytes {
+				out[i] = (row[i] as I64 - row[i - bpp] as I64 & 0xFF) as U8
+				i += 1
+			}
 		} else if filterType == FILTER_UP {
-			v = x - b & 0xFF
+			if !hasPrev {
+				mem.Copy(out, row, rowBytes)
+			} else {
+				var i: I64 = 0
+				for i + 16 <= rowBytes {
+					let diff = simd.U8x16.Load(row + i) - simd.U8x16.Load(prev + i)
+					diff.Store(out + i)
+					i += 16
+				}
+				for i < rowBytes {
+					out[i] = (row[i] as I64 - prev[i] as I64 & 0xFF) as U8
+					i += 1
+				}
+			}
 		} else if filterType == FILTER_AVERAGE {
-			v = x - (a + b >> 1) & 0xFF
+			var i: I64 = 0
+			if !hasPrev {
+				for i < first {
+					out[i] = row[i]
+					i += 1
+				}
+				for i < rowBytes {
+					let a = row[i - bpp] as I64
+					out[i] = (row[i] as I64 - (a >> 1) & 0xFF) as U8
+					i += 1
+				}
+			} else {
+				for i < first {
+					let b = prev[i] as I64
+					out[i] = (row[i] as I64 - (b >> 1) & 0xFF) as U8
+					i += 1
+				}
+				for i < rowBytes {
+					let a = row[i - bpp] as I64
+					let b = prev[i] as I64
+					out[i] = (row[i] as I64 - (a + b >> 1) & 0xFF) as U8
+					i += 1
+				}
+			}
 		} else if filterType == FILTER_PAETH {
-			v = x - PaethPredictor(a, b, c) & 0xFF
+			var i: I64 = 0
+			if !hasPrev {
+				// Paeth on the first row degenerates to Sub (b = c = 0).
+				for i < first {
+					out[i] = row[i]
+					i += 1
+				}
+				for i + 16 <= rowBytes {
+					let diff = simd.U8x16.Load(row + i) - simd.U8x16.Load(row + i - bpp)
+					diff.Store(out + i)
+					i += 16
+				}
+				for i < rowBytes {
+					out[i] = (row[i] as I64 - row[i - bpp] as I64 & 0xFF) as U8
+					i += 1
+				}
+			} else {
+				for i < first {
+					// a = 0, c = 0 => predictor = b (Up).
+					out[i] = (row[i] as I64 - prev[i] as I64 & 0xFF) as U8
+					i += 1
+				}
+				for i < rowBytes {
+					let a = row[i - bpp] as I64
+					let b = prev[i] as I64
+					let c = prev[i - bpp] as I64
+					out[i] = (row[i] as I64 - PaethPredictor(a, b, c) & 0xFF) as U8
+					i += 1
+				}
+			}
 		}
-		out.Push(v as U8)
-		i += 1
 	}
-	out
+}
+
+fun FilterRowInto(pixels: List[U8], rowOff: I64, prevOff: I64, rowBytes: I64, bpp: I64, filterType: U8, out: List[U8]) {
+	if rowBytes <= 0 {
+		out.Clear()
+		return
+	}
+	out.Clear()
+	out.Reserve(rowBytes)
+	unsafe out.SetLen(rowBytes)
+	fixed (pixels, out) {
+		unsafe {
+			let p = pixels.AsPtr()
+			let o = out.AsPtr()
+			let hasPrev = prevOff >= 0
+			let prev = if hasPrev { p + prevOff } else { p }
+			FilterRowPtr(p + rowOff, prev, hasPrev, rowBytes, bpp, filterType, o)
+		}
+	}
+}
+
+@NoGC
+unsafe fun ScoreFilteredRowPtr(row: *U8, n: I64) -> I64 {
+	unsafe {
+		var score: I64 = 0
+		var i: I64 = 0
+		for i < n {
+			let v = row[i] as I64
+			if v <= 127 {
+				score += v
+			} else {
+				score += 256 - v
+			}
+			i += 1
+		}
+		score
+	}
 }
 
 fun ScoreFilteredRow(row: List[U8]) -> I64 {
-	var score: I64 = 0
-	var i: I64 = 0
 	let n = row.Len()
-	for i < n {
-		let v = row[i] as I64
-		if v <= 127 {
-			score += v
-		} else {
-			score += 256 - v
-		}
-		i += 1
+	if n <= 0 { return 0 }
+	var score: I64 = 0
+	fixed (row) {
+		score = unsafe ScoreFilteredRowPtr(row.AsPtr(), n)
 	}
 	score
 }
@@ -89,48 +198,60 @@ fun ScoreFilteredRow(row: List[U8]) -> I64 {
 /// Applies PNG scanline filtering to raw `pixels` according to `strategy`.
 pub fun FilterScanlines(pixels: List[U8], width: I64, height: I64, bpp: I64, strategy: FilterStrategy) -> List[U8] {
 	let rowBytes = width * bpp
-	let out: List[U8] = []
+	var outCap: I64 = 0
+	let rowCap = if rowBytes > 0 { rowBytes } else { 0 }
+	if width > 0 && height > 0 && bpp > 0 && width <= 0x7FFFFFFF / bpp {
+		let stride = rowBytes + 1
+		if height <= 0x7FFFFFFFFFFFFFFF / stride {
+			outCap = height * stride
+		}
+	}
+	let out: List[U8] = List[U8].WithCapacity(outCap)
+	// Reuse two row scratch buffers across all rows and filter candidates.
+	var bestRow: List[U8] = List[U8].WithCapacity(rowCap)
+	var candidate: List[U8] = List[U8].WithCapacity(rowCap)
 	var y: I64 = 0
 	for y < height {
 		let rowOff = y * rowBytes
 		let prevOff = if y > 0 { (y - 1) * rowBytes } else { -1 }
 
 		var chosenType: U8 = FILTER_NONE
-		var chosenRow: List[U8] = []
 
 		match strategy {
 			.None => {
 				chosenType = FILTER_NONE
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_NONE)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_NONE, bestRow)
 			}
 			.Sub => {
 				chosenType = FILTER_SUB
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_SUB)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_SUB, bestRow)
 			}
 			.Up => {
 				chosenType = FILTER_UP
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_UP)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_UP, bestRow)
 			}
 			.Average => {
 				chosenType = FILTER_AVERAGE
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_AVERAGE)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_AVERAGE, bestRow)
 			}
 			.Paeth => {
 				chosenType = FILTER_PAETH
-				chosenRow = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_PAETH)
+				FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, FILTER_PAETH, bestRow)
 			}
 			.Auto => {
-				let candidates: List[U8] = [FILTER_NONE, FILTER_SUB, FILTER_UP, FILTER_AVERAGE, FILTER_PAETH]
 				var bestScore: I64 = -1
 				var ci: I64 = 0
-				for ci < candidates.Len() {
-					let ft = candidates[ci]
-					let cand = FilterRow(pixels, rowOff, prevOff, rowBytes, bpp, ft)
-					let sc = ScoreFilteredRow(cand)
+				for ci < FILTER_CANDIDATES.Len() {
+					let ft = FILTER_CANDIDATES[ci]
+					FilterRowInto(pixels, rowOff, prevOff, rowBytes, bpp, ft, candidate)
+					let sc = ScoreFilteredRow(candidate)
 					if bestScore < 0 || sc < bestScore {
 						bestScore = sc
 						chosenType = ft
-						chosenRow = cand
+						// Swap handles so the winning row is kept without copying.
+						let tmp = bestRow
+						bestRow = candidate
+						candidate = tmp
 					}
 					ci += 1
 				}
@@ -138,57 +259,146 @@ pub fun FilterScanlines(pixels: List[U8], width: I64, height: I64, bpp: I64, str
 		}
 
 		out.Push(chosenType)
-		var i: I64 = 0
-		for i < rowBytes {
-			out.Push(chosenRow[i])
-			i += 1
+		if rowBytes > 0 {
+			out.AppendSlice(bestRow[0..rowBytes])
 		}
 		y += 1
 	}
 	out
 }
 
+@NoGC
+unsafe fun UnfilterRowPtr(src: *U8, dst: *U8, prev: *U8, hasPrev: Bool, rowBytes: I64, bpp: I64, filterType: U8) -> Bool {
+	unsafe {
+		let first = if bpp < rowBytes { bpp } else { rowBytes }
+		if filterType == FILTER_NONE {
+			mem.Copy(dst, src, rowBytes)
+		} else if filterType == FILTER_SUB {
+			var i: I64 = 0
+			for i < first {
+				dst[i] = src[i]
+				i += 1
+			}
+			for i < rowBytes {
+				dst[i] = (src[i] as I64 + dst[i - bpp] as I64 & 0xFF) as U8
+				i += 1
+			}
+		} else if filterType == FILTER_UP {
+			if hasPrev {
+				var i: I64 = 0
+				for i + 16 <= rowBytes {
+					let sum = simd.U8x16.Load(src + i) + simd.U8x16.Load(prev + i)
+					sum.Store(dst + i)
+					i += 16
+				}
+				for i < rowBytes {
+					dst[i] = (src[i] as I64 + prev[i] as I64 & 0xFF) as U8
+					i += 1
+				}
+			} else {
+				mem.Copy(dst, src, rowBytes)
+			}
+		} else if filterType == FILTER_AVERAGE {
+			var i: I64 = 0
+			if hasPrev {
+				for i < first {
+					dst[i] = (src[i] as I64 + (prev[i] as I64 >> 1) & 0xFF) as U8
+					i += 1
+				}
+				for i < rowBytes {
+					let a = dst[i - bpp] as I64
+					let b = prev[i] as I64
+					dst[i] = (src[i] as I64 + (a + b >> 1) & 0xFF) as U8
+					i += 1
+				}
+			} else {
+				for i < first {
+					dst[i] = src[i]
+					i += 1
+				}
+				for i < rowBytes {
+					let a = dst[i - bpp] as I64
+					dst[i] = (src[i] as I64 + (a >> 1) & 0xFF) as U8
+					i += 1
+				}
+			}
+		} else if filterType == FILTER_PAETH {
+			var i: I64 = 0
+			if hasPrev {
+				for i < first {
+					// a = 0, c = 0 => predictor = b (Up).
+					dst[i] = (src[i] as I64 + prev[i] as I64 & 0xFF) as U8
+					i += 1
+				}
+				for i < rowBytes {
+					let a = dst[i - bpp] as I64
+					let b = prev[i] as I64
+					let c = prev[i - bpp] as I64
+					dst[i] = (src[i] as I64 + PaethPredictor(a, b, c) & 0xFF) as U8
+					i += 1
+				}
+			} else {
+				// Paeth on the first row degenerates to Sub.
+				for i < first {
+					dst[i] = src[i]
+					i += 1
+				}
+				for i < rowBytes {
+					let a = dst[i - bpp] as I64
+					dst[i] = (src[i] as I64 + a & 0xFF) as U8
+					i += 1
+				}
+			}
+		} else {
+			return false
+		}
+		true
+	}
+}
+
 /// Reverses PNG scanline filtering on `raw` decompressed IDAT bytes.
 pub fun UnfilterScanlines(raw: List[U8], width: I64, height: I64, bpp: I64) -> List[U8] ! PngError {
+	if width <= 0 || height <= 0 || bpp <= 0 {
+		return .Err(PngError.New(.InvalidFormat, "png: invalid scanline dimensions"))
+	}
+	if width > 0x7FFFFFFF / bpp {
+		return .Err(PngError.New(.InvalidFormat, "png: scanline row size overflows"))
+	}
 	let rowBytes = width * bpp
-	let expectedLen = height * (1 + rowBytes)
+	let rowStride = rowBytes + 1
+	if height > 0x7FFFFFFFFFFFFFFF / rowStride {
+		return .Err(PngError.New(.InvalidFormat, "png: scanline byte length overflows"))
+	}
+	let expectedLen = height * rowStride
 	if raw.Len() != expectedLen {
 		return .Err(PngError.New(.InvalidFormat, "png: decompressed scanline length mismatch"))
 	}
 
-	let out: List[U8] = []
-	var y: I64 = 0
-	for y < height {
-		let srcRowStart = y * (1 + rowBytes)
-		let filterType = raw[srcRowStart]
-		let outRowStart = y * rowBytes
-		let prevRowStart = if y > 0 { (y - 1) * rowBytes } else { -1 }
-
-		if filterType > FILTER_PAETH {
-			return .Err(PngError.New(.InvalidFilter, "png: unknown scanline filter type"))
-		}
-
-		var i: I64 = 0
-		for i < rowBytes {
-			let filt = raw[srcRowStart + 1 + i] as I64
-			let a = if i >= bpp { out[outRowStart + i - bpp] as I64 } else { 0 }
-			let b = if prevRowStart >= 0 { out[prevRowStart + i] as I64 } else { 0 }
-			let c = if prevRowStart >= 0 && i >= bpp { out[prevRowStart + i - bpp] as I64 } else { 0 }
-
-			var recon: I64 = filt
-			if filterType == FILTER_SUB {
-				recon = filt + a & 0xFF
-			} else if filterType == FILTER_UP {
-				recon = filt + b & 0xFF
-			} else if filterType == FILTER_AVERAGE {
-				recon = filt + (a + b >> 1) & 0xFF
-			} else if filterType == FILTER_PAETH {
-				recon = filt + PaethPredictor(a, b, c) & 0xFF
+	let outLen = expectedLen - height
+	let out: List[U8] = List[U8].WithCapacity(outLen)
+	unsafe out.SetLen(outLen)
+	var filterOk = true
+	fixed (raw, out) {
+		unsafe {
+			let rp = raw.AsPtr()
+			let op = out.AsPtr()
+			var y: I64 = 0
+			for y < height {
+				let srcRowStart = y * rowStride
+				let filterType = rp[srcRowStart]
+				let src = rp + srcRowStart + 1
+				let dst = op + y * rowBytes
+				let prev = if y > 0 { op + (y - 1) * rowBytes } else { op }
+				if !UnfilterRowPtr(src, dst, prev, y > 0, rowBytes, bpp, filterType) {
+					filterOk = false
+					break
+				}
+				y += 1
 			}
-			out.Push(recon as U8)
-			i += 1
 		}
-		y += 1
+	}
+	if !filterOk {
+		return .Err(PngError.New(.InvalidFilter, "png: unknown scanline filter type"))
 	}
 
 	.Ok(out)
