@@ -52,6 +52,7 @@ pub fun PaethPredictor(a: I64, b: I64, c: I64) -> I64 {
 	c
 }
 
+// SAFETY: caller pins row, prev (when hasPrev is true), and out with at least rowBytes bytes; SIMD and scalar accesses stay within 0..rowBytes.
 @NoGC
 unsafe fun FilterRowPtr(row: *U8, prev: *U8, hasPrev: Bool, rowBytes: I64, bpp: I64, filterType: U8, out: *U8) {
 	unsafe {
@@ -155,8 +156,10 @@ fun FilterRowInto(pixels: List[U8], rowOff: I64, prevOff: I64, rowBytes: I64, bp
 	}
 	out.Clear()
 	out.Reserve(rowBytes)
+	// SAFETY: Reserve(rowBytes) guarantees capacity, and FilterRowPtr writes every byte in 0..rowBytes before read.
 	unsafe out.SetLen(rowBytes)
 	fixed (pixels, out) {
+		// SAFETY: pixels and out are pinned by fixed with validated rowBytes and bpp bounds.
 		unsafe {
 			let p = pixels.AsPtr()
 			let o = out.AsPtr()
@@ -167,6 +170,7 @@ fun FilterRowInto(pixels: List[U8], rowOff: I64, prevOff: I64, rowBytes: I64, bp
 	}
 }
 
+// SAFETY: caller pins row with at least n readable bytes; all accesses stay within 0..n.
 @NoGC
 unsafe fun ScoreFilteredRowPtr(row: *U8, n: I64) -> I64 {
 	unsafe {
@@ -190,6 +194,7 @@ fun ScoreFilteredRow(row: List[U8]) -> I64 {
 	if n <= 0 { return 0 }
 	var score: I64 = 0
 	fixed (row) {
+		// SAFETY: row is pinned by fixed and has length n > 0.
 		score = unsafe ScoreFilteredRowPtr(row.AsPtr(), n)
 	}
 	score
@@ -267,6 +272,7 @@ pub fun FilterScanlines(pixels: List[U8], width: I64, height: I64, bpp: I64, str
 	out
 }
 
+// SAFETY: caller pins src, dst, and prev (when hasPrev is true) with at least rowBytes bytes; all accesses stay within 0..rowBytes.
 @NoGC
 unsafe fun UnfilterRowPtr(src: *U8, dst: *U8, prev: *U8, hasPrev: Bool, rowBytes: I64, bpp: I64, filterType: U8) -> Bool {
 	unsafe {
@@ -376,9 +382,11 @@ pub fun UnfilterScanlines(raw: List[U8], width: I64, height: I64, bpp: I64) -> L
 
 	let outLen = expectedLen - height
 	let out: List[U8] = List[U8].WithCapacity(outLen)
+	// SAFETY: WithCapacity(outLen) guarantees capacity, and UnfilterRowPtr writes every byte in 0..outLen before read.
 	unsafe out.SetLen(outLen)
 	var filterOk = true
 	fixed (raw, out) {
+		// SAFETY: raw and out are pinned by fixed with validated rowBytes and height bounds.
 		unsafe {
 			let rp = raw.AsPtr()
 			let op = out.AsPtr()

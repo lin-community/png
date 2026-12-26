@@ -102,8 +102,10 @@ pub struct Image {
 fun MakeZeroBytes(n: I64) -> List[U8] {
 	if n <= 0 { return [] }
 	let out: List[U8] = List[U8].WithCapacity(n)
+	// SAFETY: WithCapacity(n) guarantees capacity, and mem.Zero initializes all n bytes before read.
 	unsafe out.SetLen(n)
 	fixed (out) {
+		// SAFETY: out is pinned by fixed with length n > 0.
 		unsafe mem.Zero(out.AsPtr(), n)
 	}
 	out
@@ -490,6 +492,7 @@ fun ReadU32BE(data: List[U8], off: I64) -> U32 ! PngError {
 
 fun WriteU32BE(out: List[U8], v: U32) {
 	var tmp: Array[U8, 4] = Array.Zero()
+	// SAFETY: tmp is a 4-byte stack array, matching bits.WriteU32BE at offset 0.
 	unsafe {
 		bits.WriteU32BE(tmp.AsPtr(), 0, v)
 	}
