@@ -1,5 +1,9 @@
 # png
 
+> **Deprecated / 已废弃**：`lin-community/png` is retired. Please migrate new and active projects to [**`lin-community/image`**](https://github.com/lin-community/image) (pure-Lin multi-format image codec & SIMD processing). Existing tags stay frozen for compatibility.
+>
+> `lin-community/png` 已退役；新项目与活跃项目请迁移至 [**`lin-community/image`**](https://github.com/lin-community/image)（纯 Lin 多格式图像编解码与 SIMD 处理库）。现有 tag 保持冻结以兼容历史依赖。
+
 Pure-Lin PNG image encoder and decoder library for the [Lin](https://github.com/linlang-dev/lin) programming language. RFC 1951 DEFLATE, RFC 1950 zlib, and Adler-32 are shared through the published pure-Lin `lin-community/gzip` 0.2.0 package, while chunk CRC-32 uses the zero-allocation `std.hash.Crc32(Slice[U8])` kernel and big-endian fields use `core.bits.ReadU32BE` / `WriteU32BE` (no `std.ffi`/`@Extern`/`@Link`; remains `[pure]`).
 
 纯 Lin 实现的 PNG 图像编解码库，支持常见 8 位色彩类型与全部 5 种扫描行滤波器；RFC 1951 DEFLATE、RFC 1950 zlib 与 Adler-32 委托给已发布的纯 Lin 包 `lin-community/gzip` 0.2.0，chunk CRC-32 直接使用零分配的 `std.hash.Crc32(Slice[U8])`，大端字段读写使用 `core.bits.ReadU32BE` / `WriteU32BE`（无 `std.ffi`/`@Extern`/`@Link`，保持 `[pure]`）。
