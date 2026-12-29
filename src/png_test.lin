@@ -639,11 +639,11 @@ fun TestDimensionOverflowAndDecompressionBombLimits(t: ^testing.Test) {
 		i += 1
 	}
 	match InflateWithLimit(Deflate(zeros), 100) {
-		.Ok(b) => t.Fail("expected InflateWithLimit error, got " + I64ToString(b.Len()) + " bytes")
+		.Ok(b) => t.Fail("expected InflateWithLimit error, got " + b.Len().ToString() + " bytes")
 		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
 	}
 	match ZlibDecompressWithLimit(ZlibCompress(zeros), 100) {
-		.Ok(b) => t.Fail("expected ZlibDecompressWithLimit error, got " + I64ToString(b.Len()) + " bytes")
+		.Ok(b) => t.Fail("expected ZlibDecompressWithLimit error, got " + b.Len().ToString() + " bytes")
 		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
 	}
 
