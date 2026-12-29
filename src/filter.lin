@@ -18,7 +18,9 @@ pub const FILTER_AVERAGE: U8 = 3 as U8
 /// PNG filter type 4: Paeth.
 pub const FILTER_PAETH: U8 = 4 as U8
 
-const FILTER_CANDIDATES: Slice[U8] = [FILTER_NONE, FILTER_SUB, FILTER_UP, FILTER_AVERAGE, FILTER_PAETH]
+const FILTER_CANDIDATES: Slice[U8] = [
+	FILTER_NONE, FILTER_SUB, FILTER_UP, FILTER_AVERAGE, FILTER_PAETH,
+]
 
 /// Scanline filter selection strategy used during PNG encoding.
 pub enum FilterStrategy {
@@ -47,8 +49,12 @@ pub fun PaethPredictor(a: I64, b: I64, c: I64) -> I64 {
 	if pc < 0 {
 		pc = -pc
 	}
-	if pa <= pb && pa <= pc { return a }
-	if pb <= pc { return b }
+	if pa <= pb && pa <= pc {
+		return a
+	}
+	if pb <= pc {
+		return b
+	}
 	c
 }
 
@@ -110,7 +116,7 @@ unsafe fun FilterRowPtr(row: *U8, prev: *U8, hasPrev: Bool, rowBytes: I64, bpp: 
 				for i < rowBytes {
 					let a = row[i - bpp] as I64
 					let b = prev[i] as I64
-					out[i] = (row[i] as I64 - (a + b >> 1) & 0xFF) as U8
+					out[i] = (row[i] as I64 - ((a + b) >> 1) & 0xFF) as U8
 					i += 1
 				}
 			}
@@ -191,7 +197,9 @@ unsafe fun ScoreFilteredRowPtr(row: *U8, n: I64) -> I64 {
 
 fun ScoreFilteredRow(row: List[U8]) -> I64 {
 	let n = row.Len()
-	if n <= 0 { return 0 }
+	if n <= 0 {
+		return 0
+	}
 	var score: I64 = 0
 	fixed (row) {
 		// SAFETY: row is pinned by fixed and has length n > 0.
@@ -274,7 +282,15 @@ pub fun FilterScanlines(pixels: List[U8], width: I64, height: I64, bpp: I64, str
 
 // SAFETY: caller pins src, dst, and prev (when hasPrev is true) with at least rowBytes bytes; all accesses stay within 0..rowBytes.
 @NoGC
-unsafe fun UnfilterRowPtr(src: *U8, dst: *U8, prev: *U8, hasPrev: Bool, rowBytes: I64, bpp: I64, filterType: U8) -> Bool {
+unsafe fun UnfilterRowPtr(
+	src: *U8,
+	dst: *U8,
+	prev: *U8,
+	hasPrev: Bool,
+	rowBytes: I64,
+	bpp: I64,
+	filterType: U8,
+) -> Bool {
 	unsafe {
 		let first = if bpp < rowBytes { bpp } else { rowBytes }
 		if filterType == FILTER_NONE {
@@ -308,13 +324,13 @@ unsafe fun UnfilterRowPtr(src: *U8, dst: *U8, prev: *U8, hasPrev: Bool, rowBytes
 			var i: I64 = 0
 			if hasPrev {
 				for i < first {
-					dst[i] = (src[i] as I64 + (prev[i] as I64 >> 1) & 0xFF) as U8
+					dst[i] = (src[i] as I64 + ((prev[i] as I64) >> 1) & 0xFF) as U8
 					i += 1
 				}
 				for i < rowBytes {
 					let a = dst[i - bpp] as I64
 					let b = prev[i] as I64
-					dst[i] = (src[i] as I64 + (a + b >> 1) & 0xFF) as U8
+					dst[i] = (src[i] as I64 + ((a + b) >> 1) & 0xFF) as U8
 					i += 1
 				}
 			} else {

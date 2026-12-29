@@ -11,10 +11,14 @@ fun StringToBytes(s: String) -> List[U8] {
 }
 
 fun BytesEqual(a: List[U8], b: List[U8]) -> Bool {
-	if a.Len() != b.Len() { return false }
+	if a.Len() != b.Len() {
+		return false
+	}
 	var i: I64 = 0
 	for i < a.Len() {
-		if a[i] != b[i] { return false }
+		if a[i] != b[i] {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -122,14 +126,16 @@ fun TestZlibRoundTripAndCorruption(t: ^testing.Test) {
 		i += 1
 	}
 	let last = badAdler.Len() - 1
-	badAdler.Set(last, badAdler[last] ^ 0xFF as U8)
+	badAdler.Set(last, badAdler[last] ^ (0xFF as U8))
 	match ZlibDecompress(badAdler) {
 		.Ok(_) => t.Fail("expected Adler-32 mismatch error")
 		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptZlib)
 	}
 
 	// Corrupt zlib header FCHECK
-	let badHeader: List[U8] = [0x78 as U8, 0x00 as U8, 0x03 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8]
+	let badHeader: List[U8] = [
+		0x78 as U8, 0x00 as U8, 0x03 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8,
+	]
 	match ZlibDecompress(badHeader) {
 		.Ok(_) => t.Fail("expected zlib FCHECK error")
 		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptZlib)
@@ -137,7 +143,9 @@ fun TestZlibRoundTripAndCorruption(t: ^testing.Test) {
 
 	// Preset dictionary flag (FDICT = 1) -> UnsupportedFeature
 	// CMF = 0x78, FLG = 0xBB -> (0x78*256 + 0xBB) = 30907 = 997 * 31, FDICT bit set
-	let dictHeader: List[U8] = [0x78 as U8, 0xBB as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8]
+	let dictHeader: List[U8] = [
+		0x78 as U8, 0xBB as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8,
+	]
 	match ZlibDecompress(dictHeader) {
 		.Ok(_) => t.Fail("expected FDICT unsupported error")
 		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.UnsupportedFeature)
@@ -194,7 +202,10 @@ fun TestRoundTripAllColorTypes(t: ^testing.Test) {
 	AssertColorEq(t, MustGetPixel(t, rgbDec, 3, 2), 220 as U8, 135 as U8, 193 as U8, 255 as U8)
 
 	// 3. Palette / Indexed (3) without tRNS
-	let pal: List[U8] = [255 as U8, 0 as U8, 0 as U8, 0 as U8, 255 as U8, 0 as U8, 0 as U8, 0 as U8, 255 as U8, 250 as U8, 200 as U8, 100 as U8]
+	let pal: List[U8] = [
+		255 as U8, 0 as U8, 0 as U8, 0 as U8, 255 as U8, 0 as U8, 0 as U8, 0 as U8, 255 as U8,
+		250 as U8, 200 as U8, 100 as U8,
+	]
 	let indexed = NewPalette(4, 2, pal)
 	AssertOkUnit(t, indexed.SetIndex(0, 0, 0 as U8))
 	AssertOkUnit(t, indexed.SetIndex(1, 0, 1 as U8))
@@ -231,7 +242,10 @@ fun TestRoundTripAllColorTypes(t: ^testing.Test) {
 	for y < 3 {
 		var x: I64 = 0
 		for x < 3 {
-			AssertOkUnit(t, ga.SetPixel(x, y, Color.GrayAlpha((x * 70 + y * 30 & 0xFF) as U8, (255 - y * 80 & 0xFF) as U8)))
+			AssertOkUnit(
+				t,
+				ga.SetPixel(x, y, Color.GrayAlpha((x * 70 + y * 30 & 0xFF) as U8, (255 - y * 80 & 0xFF) as U8)),
+			)
 			x += 1
 		}
 		y += 1
@@ -286,7 +300,10 @@ fun TestRoundTripAllFiveFilters(t: ^testing.Test) {
 		y += 1
 	}
 
-	let strategies: List[FilterStrategy] = [FilterStrategy.None, FilterStrategy.Sub, FilterStrategy.Up, FilterStrategy.Average, FilterStrategy.Paeth, FilterStrategy.Auto]
+	let strategies: List[FilterStrategy] = [
+		FilterStrategy.None, FilterStrategy.Sub, FilterStrategy.Up, FilterStrategy.Average,
+		FilterStrategy.Paeth, FilterStrategy.Auto,
+	]
 
 	var si: I64 = 0
 	for si < strategies.Len() {
@@ -365,7 +382,18 @@ fun TestToRGBAAndPixelBufferBounds(t: ^testing.Test) {
 @Test
 fun TestStandardPngVectors(t: ^testing.Test) {
 	// Vector 1: Standard 1x1 Red RGB PNG (C-zlib compressed).
-	let png1x1Red: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x0D as U8, 0x49 as U8, 0x48 as U8, 0x44 as U8, 0x52 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8, 0x08 as U8, 0x02 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x90 as U8, 0x77 as U8, 0x53 as U8, 0xDE as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x0C as U8, 0x49 as U8, 0x44 as U8, 0x41 as U8, 0x54 as U8, 0x78 as U8, 0x9C as U8, 0x63 as U8, 0xF8 as U8, 0xCF as U8, 0xC0 as U8, 0x00 as U8, 0x00 as U8, 0x03 as U8, 0x01 as U8, 0x01 as U8, 0x00 as U8, 0xC9 as U8, 0xFE as U8, 0x92 as U8, 0xEF as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x49 as U8, 0x45 as U8, 0x4E as U8, 0x44 as U8, 0xAE as U8, 0x42 as U8, 0x60 as U8, 0x82 as U8]
+	let png1x1Red: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x0D as U8, 0x49 as U8, 0x48 as U8,
+		0x44 as U8, 0x52 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8, 0x00 as U8,
+		0x00 as U8, 0x00 as U8, 0x01 as U8, 0x08 as U8, 0x02 as U8, 0x00 as U8, 0x00 as U8,
+		0x00 as U8, 0x90 as U8, 0x77 as U8, 0x53 as U8, 0xDE as U8, 0x00 as U8, 0x00 as U8,
+		0x00 as U8, 0x0C as U8, 0x49 as U8, 0x44 as U8, 0x41 as U8, 0x54 as U8, 0x78 as U8,
+		0x9C as U8, 0x63 as U8, 0xF8 as U8, 0xCF as U8, 0xC0 as U8, 0x00 as U8, 0x00 as U8,
+		0x03 as U8, 0x01 as U8, 0x01 as U8, 0x00 as U8, 0xC9 as U8, 0xFE as U8, 0x92 as U8,
+		0xEF as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x49 as U8, 0x45 as U8,
+		0x4E as U8, 0x44 as U8, 0xAE as U8, 0x42 as U8, 0x60 as U8, 0x82 as U8,
+	]
 	let img1 = MustDecode(t, png1x1Red)
 	t.Equal(img1.width, 1)
 	t.Equal(img1.height, 1)
@@ -373,7 +401,20 @@ fun TestStandardPngVectors(t: ^testing.Test) {
 	AssertColorEq(t, MustGetPixel(t, img1, 0, 0), 255 as U8, 0 as U8, 0 as U8, 255 as U8)
 
 	// Vector 2: Standard 2x2 RGBA PNG with mixed per-row filters (row 0: Sub, row 1: Up).
-	let png2x2Rgba: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x0D as U8, 0x49 as U8, 0x48 as U8, 0x44 as U8, 0x52 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x02 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x02 as U8, 0x08 as U8, 0x06 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x72 as U8, 0xB6 as U8, 0x0D as U8, 0x24 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x1A as U8, 0x49 as U8, 0x44 as U8, 0x41 as U8, 0x54 as U8, 0x78 as U8, 0x9C as U8, 0x63 as U8, 0xE4 as U8, 0x12 as U8, 0x91 as U8, 0xFB as U8, 0x2F as U8, 0x27 as U8, 0x27 as U8, 0xD7 as U8, 0xC8 as U8, 0x64 as U8, 0x63 as U8, 0x63 as U8, 0xE3 as U8, 0x68 as U8, 0x63 as U8, 0x63 as U8, 0xD3 as U8, 0x00 as U8, 0x00 as U8, 0x23 as U8, 0xE3 as U8, 0x04 as U8, 0x43 as U8, 0xE2 as U8, 0x85 as U8, 0x45 as U8, 0xA9 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x49 as U8, 0x45 as U8, 0x4E as U8, 0x44 as U8, 0xAE as U8, 0x42 as U8, 0x60 as U8, 0x82 as U8]
+	let png2x2Rgba: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x0D as U8, 0x49 as U8, 0x48 as U8,
+		0x44 as U8, 0x52 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x02 as U8, 0x00 as U8,
+		0x00 as U8, 0x00 as U8, 0x02 as U8, 0x08 as U8, 0x06 as U8, 0x00 as U8, 0x00 as U8,
+		0x00 as U8, 0x72 as U8, 0xB6 as U8, 0x0D as U8, 0x24 as U8, 0x00 as U8, 0x00 as U8,
+		0x00 as U8, 0x1A as U8, 0x49 as U8, 0x44 as U8, 0x41 as U8, 0x54 as U8, 0x78 as U8,
+		0x9C as U8, 0x63 as U8, 0xE4 as U8, 0x12 as U8, 0x91 as U8, 0xFB as U8, 0x2F as U8,
+		0x27 as U8, 0x27 as U8, 0xD7 as U8, 0xC8 as U8, 0x64 as U8, 0x63 as U8, 0x63 as U8,
+		0xE3 as U8, 0x68 as U8, 0x63 as U8, 0x63 as U8, 0xD3 as U8, 0x00 as U8, 0x00 as U8,
+		0x23 as U8, 0xE3 as U8, 0x04 as U8, 0x43 as U8, 0xE2 as U8, 0x85 as U8, 0x45 as U8,
+		0xA9 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x49 as U8, 0x45 as U8,
+		0x4E as U8, 0x44 as U8, 0xAE as U8, 0x42 as U8, 0x60 as U8, 0x82 as U8,
+	]
 	let img2 = MustDecode(t, png2x2Rgba)
 	t.Equal(img2.width, 2)
 	t.Equal(img2.height, 2)
@@ -384,7 +425,28 @@ fun TestStandardPngVectors(t: ^testing.Test) {
 	AssertColorEq(t, MustGetPixel(t, img2, 1, 1), 100 as U8, 110 as U8, 120 as U8, 0 as U8)
 
 	// Vector 3: Standard 2x1 Palette PNG with PLTE, tRNS, ancillary tEXt, and split IDAT chunks.
-	let pngPaletteMultiIdat: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x0D as U8, 0x49 as U8, 0x48 as U8, 0x44 as U8, 0x52 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x02 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8, 0x08 as U8, 0x03 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0xC3 as U8, 0xFC as U8, 0x8F as U8, 0xB8 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x06 as U8, 0x50 as U8, 0x4C as U8, 0x54 as U8, 0x45 as U8, 0xFF as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0xFF as U8, 0x00 as U8, 0xD2 as U8, 0x87 as U8, 0xEF as U8, 0x71 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x02 as U8, 0x74 as U8, 0x52 as U8, 0x4E as U8, 0x53 as U8, 0x80 as U8, 0xFF as U8, 0x60 as U8, 0x12 as U8, 0xBA as U8, 0xFE as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x0D as U8, 0x74 as U8, 0x45 as U8, 0x58 as U8, 0x74 as U8, 0x43 as U8, 0x6F as U8, 0x6D as U8, 0x6D as U8, 0x65 as U8, 0x6E as U8, 0x74 as U8, 0x00 as U8, 0x68 as U8, 0x65 as U8, 0x6C as U8, 0x6C as U8, 0x6F as U8, 0xE6 as U8, 0xFF as U8, 0xAE as U8, 0x24 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x06 as U8, 0x49 as U8, 0x44 as U8, 0x41 as U8, 0x54 as U8, 0x78 as U8, 0x9C as U8, 0x63 as U8, 0x60 as U8, 0x60 as U8, 0x04 as U8, 0xC0 as U8, 0xA5 as U8, 0x60 as U8, 0x0E as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x05 as U8, 0x49 as U8, 0x44 as U8, 0x41 as U8, 0x54 as U8, 0x00 as U8, 0x00 as U8, 0x04 as U8, 0x00 as U8, 0x02 as U8, 0xA5 as U8, 0x8B as U8, 0x90 as U8, 0x39 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x49 as U8, 0x45 as U8, 0x4E as U8, 0x44 as U8, 0xAE as U8, 0x42 as U8, 0x60 as U8, 0x82 as U8]
+	let pngPaletteMultiIdat: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x0D as U8, 0x49 as U8, 0x48 as U8,
+		0x44 as U8, 0x52 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x02 as U8, 0x00 as U8,
+		0x00 as U8, 0x00 as U8, 0x01 as U8, 0x08 as U8, 0x03 as U8, 0x00 as U8, 0x00 as U8,
+		0x00 as U8, 0xC3 as U8, 0xFC as U8, 0x8F as U8, 0xB8 as U8, 0x00 as U8, 0x00 as U8,
+		0x00 as U8, 0x06 as U8, 0x50 as U8, 0x4C as U8, 0x54 as U8, 0x45 as U8, 0xFF as U8,
+		0x00 as U8, 0x00 as U8, 0x00 as U8, 0xFF as U8, 0x00 as U8, 0xD2 as U8, 0x87 as U8,
+		0xEF as U8, 0x71 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x02 as U8, 0x74 as U8,
+		0x52 as U8, 0x4E as U8, 0x53 as U8, 0x80 as U8, 0xFF as U8, 0x60 as U8, 0x12 as U8,
+		0xBA as U8, 0xFE as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x0D as U8, 0x74 as U8,
+		0x45 as U8, 0x58 as U8, 0x74 as U8, 0x43 as U8, 0x6F as U8, 0x6D as U8, 0x6D as U8,
+		0x65 as U8, 0x6E as U8, 0x74 as U8, 0x00 as U8, 0x68 as U8, 0x65 as U8, 0x6C as U8,
+		0x6C as U8, 0x6F as U8, 0xE6 as U8, 0xFF as U8, 0xAE as U8, 0x24 as U8, 0x00 as U8,
+		0x00 as U8, 0x00 as U8, 0x06 as U8, 0x49 as U8, 0x44 as U8, 0x41 as U8, 0x54 as U8,
+		0x78 as U8, 0x9C as U8, 0x63 as U8, 0x60 as U8, 0x60 as U8, 0x04 as U8, 0xC0 as U8,
+		0xA5 as U8, 0x60 as U8, 0x0E as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x05 as U8,
+		0x49 as U8, 0x44 as U8, 0x41 as U8, 0x54 as U8, 0x00 as U8, 0x00 as U8, 0x04 as U8,
+		0x00 as U8, 0x02 as U8, 0xA5 as U8, 0x8B as U8, 0x90 as U8, 0x39 as U8, 0x00 as U8,
+		0x00 as U8, 0x00 as U8, 0x00 as U8, 0x49 as U8, 0x45 as U8, 0x4E as U8, 0x44 as U8,
+		0xAE as U8, 0x42 as U8, 0x60 as U8, 0x82 as U8,
+	]
 	let img3 = MustDecode(t, pngPaletteMultiIdat)
 	t.Equal(img3.width, 2)
 	t.Equal(img3.height, 1)
@@ -412,7 +474,7 @@ fun TestInvalidSignatureCrcAndChunks(t: ^testing.Test) {
 		badCrc.Push(valid[i])
 		i += 1
 	}
-	badCrc.Set(30, badCrc[30] ^ 0x01 as U8)
+	badCrc.Set(30, badCrc[30] ^ (0x01 as U8))
 	AssertDecodeErrKind(t, badCrc, PngErrorKind.CrcMismatch)
 
 	// 3. Truncated chunk
@@ -425,7 +487,10 @@ fun TestInvalidSignatureCrcAndChunks(t: ^testing.Test) {
 	AssertDecodeErrKind(t, trunc, PngErrorKind.InvalidChunk)
 
 	// 4. First chunk not IHDR
-	let noIhdrFirst: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8]
+	let noIhdrFirst: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8,
+	]
 	WriteChunk(noIhdrFirst, CHUNK_IEND, [])
 	AssertDecodeErrKind(t, noIhdrFirst, PngErrorKind.InvalidChunk)
 
@@ -450,7 +515,10 @@ fun TestInvalidSignatureCrcAndChunks(t: ^testing.Test) {
 	AssertDecodeErrKind(t, unknownCrit, PngErrorKind.UnsupportedFeature)
 
 	// 7. Invalid scanline filter type (filter = 9)
-	let badFilter: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8]
+	let badFilter: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8,
+	]
 	let ihdr: List[U8] = []
 	WriteU32BE(ihdr, 1 as U32)
 	WriteU32BE(ihdr, 1 as U32)
@@ -465,7 +533,10 @@ fun TestInvalidSignatureCrcAndChunks(t: ^testing.Test) {
 	AssertDecodeErrKind(t, badFilter, PngErrorKind.InvalidFilter)
 
 	// 8. Missing PLTE for palette PNG
-	let noPlte: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8]
+	let noPlte: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8,
+	]
 	let ihdrPal: List[U8] = []
 	WriteU32BE(ihdrPal, 1 as U32)
 	WriteU32BE(ihdrPal, 1 as U32)
@@ -506,7 +577,10 @@ fun TestFileIoRoundTrip(t: ^testing.Test) {
 }
 
 fun BuildPngWithIhdr(width: U32, height: U32, colorType: U8, idat: List[U8]) -> List[U8] {
-	let out: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8]
+	let out: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8,
+	]
 	let ihdr: List[U8] = []
 	WriteU32BE(ihdr, width)
 	WriteU32BE(ihdr, height)
@@ -727,7 +801,13 @@ fun TestCodecBombAndCorruption(t: ^testing.Test) {
 		.Ok(_) => t.Fail("expected CINFO>7 rejection")
 		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptZlib)
 	}
-	match ZlibDecompressWithLimit([0x78 as U8, 0x9C as U8, 0x07 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x01 as U8], 10) {
+	match ZlibDecompressWithLimit(
+		[
+			0x78 as U8, 0x9C as U8, 0x07 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8,
+			0x00 as U8, 0x00 as U8, 0x01 as U8,
+		],
+		10,
+	) {
 		.Ok(_) => t.Fail("expected corrupt deflate inside zlib rejection")
 		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.CorruptDeflate)
 	}
@@ -785,7 +865,10 @@ fun TestLargeImageFilterAndEncodeRoundTrip(t: ^testing.Test) {
 
 	let rowStride = width * 4 + 1
 	let expectedFilteredLen = height * rowStride
-	let strategies: List[FilterStrategy] = [FilterStrategy.None, FilterStrategy.Sub, FilterStrategy.Up, FilterStrategy.Average, FilterStrategy.Paeth, FilterStrategy.Auto]
+	let strategies: List[FilterStrategy] = [
+		FilterStrategy.None, FilterStrategy.Sub, FilterStrategy.Up, FilterStrategy.Average,
+		FilterStrategy.Paeth, FilterStrategy.Auto,
+	]
 	var si: I64 = 0
 	for si < strategies.Len() {
 		let filtered = FilterScanlines(img.pixels, width, height, 4, strategies[si])
@@ -810,14 +893,25 @@ fun TestLargeImageFilterAndEncodeRoundTrip(t: ^testing.Test) {
 }
 
 fun BuildPngWithRawIhdr(rawIhdr: List[U8], idat: List[U8]) -> List[U8] {
-	let out: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8]
+	let out: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8,
+	]
 	WriteChunk(out, CHUNK_IHDR, rawIhdr)
 	WriteChunk(out, CHUNK_IDAT, idat)
 	WriteChunk(out, CHUNK_IEND, [])
 	out
 }
 
-fun BuildRawIhdr(width: U32, height: U32, bitDepth: U8, colorType: U8, comp: U8, filter: U8, interlace: U8) -> List[U8] {
+fun BuildRawIhdr(
+	width: U32,
+	height: U32,
+	bitDepth: U8,
+	colorType: U8,
+	comp: U8,
+	filter: U8,
+	interlace: U8,
+) -> List[U8] {
 	let ihdr: List[U8] = []
 	WriteU32BE(ihdr, width)
 	WriteU32BE(ihdr, height)
@@ -874,7 +968,14 @@ fun TestEncodeFileWriteBytesReadBackRoundTrip(t: ^testing.Test) {
 	t.Equal(decoded.height, 64)
 	t.Equal(true, BytesEqual(decoded.pixels, img.pixels))
 	AssertColorEq(t, MustGetPixel(t, decoded, 0, 0), img.pixels[0], img.pixels[1], img.pixels[2], img.pixels[3])
-	AssertColorEq(t, MustGetPixel(t, decoded, 63, 63), img.pixels[63 * 64 * 4 + 63 * 4], img.pixels[63 * 64 * 4 + 63 * 4 + 1], img.pixels[63 * 64 * 4 + 63 * 4 + 2], img.pixels[63 * 64 * 4 + 63 * 4 + 3])
+	AssertColorEq(
+		t,
+		MustGetPixel(t, decoded, 63, 63),
+		img.pixels[63 * 64 * 4 + 63 * 4],
+		img.pixels[63 * 64 * 4 + 63 * 4 + 1],
+		img.pixels[63 * 64 * 4 + 63 * 4 + 2],
+		img.pixels[63 * 64 * 4 + 63 * 4 + 3],
+	)
 	_ = fs.Remove(tmpFile)
 }
 
@@ -897,17 +998,62 @@ fun TestMalformedAndOversizedIhdrRejection(t: ^testing.Test) {
 	AssertDecodeErrKind(t, BuildPngWithRawIhdr(longIhdr, idat), PngErrorKind.InvalidChunk)
 
 	// Zero and oversized (>= 2^31) dimensions must be rejected before decompression.
-	AssertDecodeErrKind(t, BuildPngWithRawIhdr(BuildRawIhdr(0 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8), idat), PngErrorKind.InvalidFormat)
-	AssertDecodeErrKind(t, BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 0 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8), idat), PngErrorKind.InvalidFormat)
-	AssertDecodeErrKind(t, BuildPngWithRawIhdr(BuildRawIhdr(0x80000000 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8), idat), PngErrorKind.InvalidFormat)
-	AssertDecodeErrKind(t, BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 0x80000000 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8), idat), PngErrorKind.InvalidFormat)
-	AssertDecodeErrKind(t, BuildPngWithRawIhdr(BuildRawIhdr(0xFFFFFFFF as U32, 0xFFFFFFFF as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8), idat), PngErrorKind.InvalidFormat)
+	AssertDecodeErrKind(
+		t,
+		BuildPngWithRawIhdr(BuildRawIhdr(0 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8), idat),
+		PngErrorKind.InvalidFormat,
+	)
+	AssertDecodeErrKind(
+		t,
+		BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 0 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8), idat),
+		PngErrorKind.InvalidFormat,
+	)
+	AssertDecodeErrKind(
+		t,
+		BuildPngWithRawIhdr(
+			BuildRawIhdr(0x80000000 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8),
+			idat,
+		),
+		PngErrorKind.InvalidFormat,
+	)
+	AssertDecodeErrKind(
+		t,
+		BuildPngWithRawIhdr(
+			BuildRawIhdr(1 as U32, 0x80000000 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8),
+			idat,
+		),
+		PngErrorKind.InvalidFormat,
+	)
+	AssertDecodeErrKind(
+		t,
+		BuildPngWithRawIhdr(
+			BuildRawIhdr(0xFFFFFFFF as U32, 0xFFFFFFFF as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8),
+			idat,
+		),
+		PngErrorKind.InvalidFormat,
+	)
 
 	// Invalid IHDR methods, interlace and bit depth must be rejected deterministically.
-	AssertDecodeErrKind(t, BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 1 as U8, 0 as U8, 0 as U8), idat), PngErrorKind.InvalidFormat)
-	AssertDecodeErrKind(t, BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 1 as U8, 0 as U8), idat), PngErrorKind.InvalidFormat)
-	AssertDecodeErrKind(t, BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 1 as U8), idat), PngErrorKind.UnsupportedFeature)
-	AssertDecodeErrKind(t, BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 1 as U32, 16 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8), idat), PngErrorKind.UnsupportedFeature)
+	AssertDecodeErrKind(
+		t,
+		BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 1 as U8, 0 as U8, 0 as U8), idat),
+		PngErrorKind.InvalidFormat,
+	)
+	AssertDecodeErrKind(
+		t,
+		BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 1 as U8, 0 as U8), idat),
+		PngErrorKind.InvalidFormat,
+	)
+	AssertDecodeErrKind(
+		t,
+		BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 1 as U8), idat),
+		PngErrorKind.UnsupportedFeature,
+	)
+	AssertDecodeErrKind(
+		t,
+		BuildPngWithRawIhdr(BuildRawIhdr(1 as U32, 1 as U32, 16 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8), idat),
+		PngErrorKind.UnsupportedFeature,
+	)
 }
 
 @Test
@@ -922,7 +1068,7 @@ fun TestAdversarialChunkCrcTruncationAndEncodeOverflow(t: ^testing.Test) {
 		i += 1
 	}
 	let crcPos = badIdatCrc.Len() - 13
-	badIdatCrc.Set(crcPos, badIdatCrc[crcPos] ^ 0x80 as U8)
+	badIdatCrc.Set(crcPos, badIdatCrc[crcPos] ^ (0x80 as U8))
 	AssertDecodeErrKind(t, badIdatCrc, PngErrorKind.CrcMismatch)
 
 	// Truncated chunk header (fewer than 12 bytes after the signature).
@@ -944,7 +1090,11 @@ fun TestAdversarialChunkCrcTruncationAndEncodeOverflow(t: ^testing.Test) {
 	AssertDecodeErrKind(t, truncPayload, PngErrorKind.InvalidChunk)
 
 	// Oversized chunk length (> 2^31-1) must be rejected before any payload access.
-	let hugeChunkLen: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8, 0x80 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x49 as U8, 0x48 as U8, 0x44 as U8, 0x52 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8]
+	let hugeChunkLen: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8, 0x80 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x49 as U8, 0x48 as U8,
+		0x44 as U8, 0x52 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8,
+	]
 	AssertDecodeErrKind(t, hugeChunkLen, PngErrorKind.InvalidChunk)
 
 	// Encoder pixel multiplication overflow: huge dimensions with a mismatched/empty pixel buffer.
@@ -961,4 +1111,77 @@ fun TestAdversarialChunkCrcTruncationAndEncodeOverflow(t: ^testing.Test) {
 		.Ok(_) => t.Fail("expected encoder overflow/format error")
 		.Err(e) => AssertErrKind(t, e.kind, PngErrorKind.InvalidFormat)
 	}
+}
+
+@Test
+fun TestEndToEndPngIdatBombCrcAndChunkOrderingGuards(t: ^testing.Test) {
+	// 1. End-to-end PNG IDAT decompression bomb: valid 1x1 Grayscale IHDR (expectedRawLen = 2),
+	//    but IDAT contains a valid zlib stream compressing 200,000 zero bytes.
+	//    ZlibDecompressBounded must abort immediately once output exceeds 2 bytes.
+	let bombPayload = MakeZeroBytes(200000)
+	let bombZlib = ZlibCompress(bombPayload)
+	t.Assert(bombZlib.Len() < 1024, "compressed bomb payload should be tiny")
+	let bombPng = BuildPngWithIhdr(1 as U32, 1 as U32, COLOR_GRAY, bombZlib)
+	AssertDecodeErrKind(t, bombPng, PngErrorKind.CorruptDeflate)
+
+	// 2. Corrupted IEND CRC (final byte of PNG).
+	let base = MustEncode(t, NewGray(2, 2), EncodeOptions.Default())
+	let badIendCrc: List[U8] = []
+	badIendCrc.AppendSlice(base.AsSlice())
+	let lastIdx = badIendCrc.Len() - 1
+	badIendCrc.Set(lastIdx, badIendCrc[lastIdx] ^ (0x01 as U8))
+	AssertDecodeErrKind(t, badIendCrc, PngErrorKind.CrcMismatch)
+
+	// 3. Corrupted PLTE CRC in a palette PNG.
+	let palImg = NewPalette(2, 1, [255 as U8, 0 as U8, 0 as U8, 0 as U8, 255 as U8, 0 as U8])
+	let palPng = MustEncode(t, palImg, EncodeOptions.Default())
+	let badPlteCrc: List[U8] = []
+	badPlteCrc.AppendSlice(palPng.AsSlice())
+	// 8-byte sig + 25-byte IHDR = 33; PLTE starts at 33 (4 len + 4 type + 6 data + 4 crc -> last crc byte at 50).
+	badPlteCrc.Set(50, badPlteCrc[50] ^ (0xFF as U8))
+	AssertDecodeErrKind(t, badPlteCrc, PngErrorKind.CrcMismatch)
+
+	// 4. Duplicate IHDR chunk must be rejected as InvalidChunk.
+	let dupIhdr: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8,
+	]
+	let rawIhdr = BuildRawIhdr(1 as U32, 1 as U32, 8 as U8, COLOR_GRAY, 0 as U8, 0 as U8, 0 as U8)
+	WriteChunk(dupIhdr, CHUNK_IHDR, rawIhdr)
+	WriteChunk(dupIhdr, CHUNK_IHDR, rawIhdr)
+	WriteChunk(dupIhdr, CHUNK_IDAT, ZlibCompress([0 as U8, 0 as U8]))
+	WriteChunk(dupIhdr, CHUNK_IEND, [])
+	AssertDecodeErrKind(t, dupIhdr, PngErrorKind.InvalidChunk)
+
+	// 5. Non-consecutive IDAT chunks separated by an ancillary tEXt chunk must be rejected.
+	let splitNonConsec: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8,
+	]
+	let zData = ZlibCompress([0 as U8, 42 as U8])
+	WriteChunk(splitNonConsec, CHUNK_IHDR, rawIhdr)
+	WriteChunk(splitNonConsec, CHUNK_IDAT, zData[0..4].ToList())
+	WriteChunk(splitNonConsec, 0x74455874 as U32, StringToBytes("k\0v"))
+	WriteChunk(splitNonConsec, CHUNK_IDAT, zData[4..zData.Len()].ToList())
+	WriteChunk(splitNonConsec, CHUNK_IEND, [])
+	AssertDecodeErrKind(t, splitNonConsec, PngErrorKind.InvalidChunk)
+
+	// 6. Dimension overflow / default-limit pre-check: 16384 x 16384 RGBA = 1 GiB > 256 MiB cap.
+	let oversizedRgba = BuildPngWithIhdr(16384 as U32, 16384 as U32, COLOR_RGBA, ZlibCompress([0 as U8]))
+	AssertDecodeErrKind(t, oversizedRgba, PngErrorKind.InvalidFormat)
+
+	// 7. Palette pixel index out of range must be rejected on decode.
+	let badPalIdx: List[U8] = [
+		0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8,
+		0x0A as U8,
+	]
+	WriteChunk(
+		badPalIdx,
+		CHUNK_IHDR,
+		BuildRawIhdr(1 as U32, 1 as U32, 8 as U8, COLOR_PALETTE, 0 as U8, 0 as U8, 0 as U8),
+	)
+	WriteChunk(badPalIdx, CHUNK_PLTE, [10 as U8, 20 as U8, 30 as U8])
+	WriteChunk(badPalIdx, CHUNK_IDAT, ZlibCompress([0 as U8, 5 as U8]))
+	WriteChunk(badPalIdx, CHUNK_IEND, [])
+	AssertDecodeErrKind(t, badPalIdx, PngErrorKind.InvalidFormat)
 }

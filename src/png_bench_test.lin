@@ -25,10 +25,10 @@ fun BenchFilterScanlinesAuto_256x128(b: ^testing.Bench) {
 	let img = BenchImage(256, 128)
 	let rawLen = img.pixels.Len()
 	b.SetBytes(rawLen)
-	b.Iter(() => {
+	b.Iter { =>
 		let out = FilterScanlines(img.pixels, img.width, img.height, 4, FilterStrategy.Auto)
 		b.Keep(out.Len())
-	})
+	}
 }
 
 @Bench
@@ -36,24 +36,24 @@ fun BenchUnfilterScanlines_256x128(b: ^testing.Bench) {
 	let img = BenchImage(256, 128)
 	let filtered = FilterScanlines(img.pixels, img.width, img.height, 4, FilterStrategy.Auto)
 	b.SetBytes(img.pixels.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match UnfilterScanlines(filtered, img.width, img.height, 4) {
 			.Ok(out) => b.Keep(out.Len())
 			.Err(_) => {}
 		}
-	})
+	}
 }
 
 @Bench
 fun BenchEncodeAuto_256x256(b: ^testing.Bench) {
 	let img = BenchImage(256, 256)
 	b.SetBytes(img.pixels.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match EncodeWithOptions(img, EncodeOptions.Default()) {
 			.Ok(out) => b.Keep(out.Len())
 			.Err(_) => {}
 		}
-	})
+	}
 }
 
 @Bench
@@ -64,10 +64,10 @@ fun BenchDecode_256x256(b: ^testing.Bench) {
 		.Err(_) => []
 	}
 	b.SetBytes(encoded.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match Decode(encoded) {
 			.Ok(decoded) => b.Keep(decoded.pixels.Len())
 			.Err(_) => {}
 		}
-	})
+	}
 }

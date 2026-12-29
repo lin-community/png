@@ -100,7 +100,9 @@ pub struct Image {
 }
 
 fun MakeZeroBytes(n: I64) -> List[U8] {
-	if n <= 0 { return [] }
+	if n <= 0 {
+		return []
+	}
 	let out: List[U8] = List[U8].WithCapacity(n)
 	// SAFETY: WithCapacity(n) guarantees capacity, and mem.Zero initializes all n bytes before read.
 	unsafe out.SetLen(n)
@@ -113,10 +115,16 @@ fun MakeZeroBytes(n: I64) -> List[U8] {
 
 /// Returns `width * height * bpp`, `0` for non-positive dimensions, or `-1` on I64 overflow.
 fun SafePixelByteLen(width: I64, height: I64, bpp: I64) -> I64 {
-	if width <= 0 || height <= 0 || bpp <= 0 { return 0 }
-	if width > 0x7FFFFFFFFFFFFFFF / bpp { return -1 }
+	if width <= 0 || height <= 0 || bpp <= 0 {
+		return 0
+	}
+	if width > 0x7FFFFFFFFFFFFFFF / bpp {
+		return -1
+	}
 	let rowBytes = width * bpp
-	if height > 0x7FFFFFFFFFFFFFFF / rowBytes { return -1 }
+	if height > 0x7FFFFFFFFFFFFFFF / rowBytes {
+		return -1
+	}
 	rowBytes * height
 }
 
@@ -145,11 +153,21 @@ fun CheckedScanlineBytes(width: I64, height: I64, bpp: I64) -> I64 ! PngError {
 }
 
 fun BytesPerPixelForColorType(colorType: U8) -> I64 ! PngError {
-	if colorType == COLOR_GRAY { return .Ok(1) }
-	if colorType == COLOR_RGB { return .Ok(3) }
-	if colorType == COLOR_PALETTE { return .Ok(1) }
-	if colorType == COLOR_GRAY_ALPHA { return .Ok(2) }
-	if colorType == COLOR_RGBA { return .Ok(4) }
+	if colorType == COLOR_GRAY {
+		return .Ok(1)
+	}
+	if colorType == COLOR_RGB {
+		return .Ok(3)
+	}
+	if colorType == COLOR_PALETTE {
+		return .Ok(1)
+	}
+	if colorType == COLOR_GRAY_ALPHA {
+		return .Ok(2)
+	}
+	if colorType == COLOR_RGBA {
+		return .Ok(4)
+	}
 	.Err(PngError.New(.InvalidFormat, "png: unsupported or invalid color type"))
 }
 
@@ -324,7 +342,9 @@ def Image {
 			let g = self.pixels[off + 1]
 			let b = self.pixels[off + 2]
 			var a: U8 = 255 as U8
-			if self.trns.Len() == 6 && self.trns[0] == 0 as U8 && self.trns[1] == r && self.trns[2] == 0 as U8 && self.trns[3] == g && self.trns[4] == 0 as U8 && self.trns[5] == b {
+			if self.trns.Len() == 6 && self.trns[0] == 0 as U8 && self.trns[1] == r &&
+					self.trns[2] == 0 as U8 && self.trns[3] == g && self.trns[4] == 0 as U8 &&
+					self.trns[5] == b {
 				a = 0 as U8
 			}
 			return .Ok(Color.Rgba(r, g, b, a))
@@ -338,7 +358,11 @@ def Image {
 			if pOff + 2 >= self.palette.Len() {
 				return .Err(PngError.New(.InvalidFormat, "png: palette index out of range"))
 			}
-			let a = if idx < self.trns.Len() { self.trns[idx] } else { 255 as U8 }
+			let a = if idx < self.trns.Len() {
+				self.trns[idx]
+			} else {
+				255 as U8
+			}
 			return .Ok(Color.Rgba(self.palette[pOff], self.palette[pOff + 1], self.palette[pOff + 2], a))
 		}
 		.Err(PngError.New(.InvalidFormat, "png: unsupported color type"))
@@ -491,7 +515,7 @@ fun ReadU32BE(data: List[U8], off: I64) -> U32 ! PngError {
 }
 
 fun WriteU32BE(out: List[U8], v: U32) {
-	var tmp: Array[U8, 4] = Array.Zero()
+	let tmp: Array[U8, 4] = Array.Zero()
 	// SAFETY: tmp is a 4-byte stack array, matching bits.WriteU32BE at offset 0.
 	unsafe {
 		bits.WriteU32BE(tmp.AsPtr(), 0, v)
@@ -530,8 +554,12 @@ fun WriteIhdrChunk(out: List[U8], width: I64, height: I64, colorType: U8) {
 }
 
 fun HasValidSignature(data: List[U8]) -> Bool {
-	if data.Len() < 8 { return false }
-	data[0] == 0x89 as U8 && data[1] == 0x50 as U8 && data[2] == 0x4E as U8 && data[3] == 0x47 as U8 && data[4] == 0x0D as U8 && data[5] == 0x0A as U8 && data[6] == 0x1A as U8 && data[7] == 0x0A as U8
+	if data.Len() < 8 {
+		return false
+	}
+	data[0] == 0x89 as U8 && data[1] == 0x50 as U8 && data[2] == 0x4E as U8 &&
+		data[3] == 0x47 as U8 && data[4] == 0x0D as U8 && data[5] == 0x0A as U8 &&
+		data[6] == 0x1A as U8 && data[7] == 0x0A as U8
 }
 
 /// Decodes a PNG byte buffer into an `Image` with the default 256 MiB decompressed-size limit.
@@ -687,7 +715,7 @@ pub fun DecodeWithLimit(data: List[U8], maxDecompressedBytes: I64) -> Image ! Pn
 				idatFinished = true
 			}
 			// Check ancillary bit (bit 5 of first chunk type byte): 0 = critical, 1 = ancillary.
-			let isCritical = chunkType >> 24 & 0x20 as U32 == 0 as U32
+			let isCritical = ((chunkType >> 24) & (0x20 as U32)) == 0 as U32
 			if isCritical {
 				return .Err(PngError.New(.UnsupportedFeature, "png: unknown critical chunk"))
 			}
